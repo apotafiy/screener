@@ -33,7 +33,7 @@ import { presetById } from '../defaults';
 import { judge } from '../ai/judge';
 import { isCloseCallBlock, verdictFromNouls } from '../ai/decisions';
 import { fallbackDecisions, finalizeJudgement, judgementFromCache } from '../outcome';
-import { fetchMetadataFromWatchPage, DESCRIPTION_MAX_CHARS } from '../youtube';
+import { fetchMetadataFromWatchPage, prepareDescription } from '../youtube';
 import { appendLogs } from '../log';
 import { recordStats, loadStats, type StatField } from '../stats';
 import { addTempAllows, loadTempAllows, saveTempAllows, pruneTempAllows } from '../temp-allows';
@@ -150,8 +150,9 @@ async function requestPlayerMetadataFromTab(
 async function scrapeDescriptionFromTab(tabId: number): Promise<string | undefined> {
   try {
     const res = await chrome.tabs.sendMessage<DescriptionRequest, DescriptionScrapeResponse>(tabId, { type: MessageType.ScrapeDescription });
-    if (res && typeof res.description === 'string' && res.description.trim() !== '') {
-      return res.description.trim().slice(0, DESCRIPTION_MAX_CHARS);
+    if (res && typeof res.description === 'string') {
+      const description = prepareDescription(res.description);
+      if (description) return description;
     }
   } catch {
     // ignore

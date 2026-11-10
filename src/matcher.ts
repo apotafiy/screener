@@ -11,6 +11,22 @@ function normalize(s: string): string {
 }
 
 /**
+ * Trims, lowercases, and de-duplicates keyword entries, preserving first-seen
+ * order. Matching is already case-insensitive; this keeps stored lists clean.
+ */
+export function normalizeKeywords(entries: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of entries) {
+    const entry = normalize(raw);
+    if (entry === '' || seen.has(entry)) continue;
+    seen.add(entry);
+    out.push(entry);
+  }
+  return out;
+}
+
+/**
  * Case-insensitive substring matching. An entry prefixed with `channel:`
  * matches against the channel only; otherwise it matches against both
  * title and channel. Returns the first matching entry.

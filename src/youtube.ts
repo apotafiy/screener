@@ -1,7 +1,36 @@
 import type { VideoMetadata } from './types';
 
 /** Maximum description characters sent to the decision model. */
-export const DESCRIPTION_MAX_CHARS = 10000;
+export const DESCRIPTION_MAX_CHARS = 1000;
+
+// RFC 3986-ish URL characters. Stopping at anything else keeps text glued to
+// a link (for example CJK) from being deleted with it.
+const URL_CHARS = String.raw`[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]`;
+const URL_RE = new RegExp(
+  String.raw`(?:https?:\/\/|www\.)${URL_CHARS}+|(?<![\p{L}\p{N}])(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,}\/${URL_CHARS}*`,
+  'giu',
+);
+
+/**
+ * Removes URLs, blank lines, punctuation-only lines, and redundant whitespace
+ * so the decision model receives denser text within the character cap.
+ */
+function cleanDescription(description: string): string {
+  return description
+    .replace(URL_RE, '')
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter((line) => /[\p{L}\p{N}]/u.test(line))
+    .join('\n');
+}
+
+/**
+ * Removes URLs and low-signal lines first, then applies the character cap, so
+ * links cannot consume the budget meant for actual description text.
+ */
+export function prepareDescription(description: string): string {
+  return cleanDescription(description).slice(0, DESCRIPTION_MAX_CHARS);
+}
 
 // Any plausible WEB client version is accepted by the unauthenticated player
 // endpoint; this is metadata-only. Bump it if YouTube starts rejecting it.
@@ -253,7 +282,10 @@ function toVideoMetadata(data: WatchPageData | null): VideoMetadata | null {
   const meta: VideoMetadata = { title, channel };
   if (data.tags?.length) meta.tags = data.tags;
   if (data.category) meta.category = data.category;
-  if (data.description) meta.description = data.description.slice(0, DESCRIPTION_MAX_CHARS);
+  if (data.description) {
+    const description = prepareDescription(data.description);
+    if (description) meta.description = description;
+  }
   return meta;
 }
 

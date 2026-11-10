@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { ProviderConfig, Schedule, VideoMetadata } from '../types';
 import { jev, buildState, buildQuestions, toDecision, TAGS_MAX_CHARS } from './jev';
+import { DESCRIPTION_MAX_CHARS } from '../youtube';
 import type { NoulAnswer } from './jev';
 
 const cfg: ProviderConfig = {
@@ -57,7 +58,7 @@ describe('buildState', () => {
     expect(s).toEqual({
       title: 'Test Title',
       channel: 'TestChannel',
-      tags: 'Minecraft, Gameplay',
+      tags: 'minecraft, gameplay',
       category: 'Gaming',
     });
   });
@@ -68,11 +69,87 @@ describe('buildState', () => {
     expect(s).not.toHaveProperty('category');
   });
 
-  it('caps tags by characters', () => {
-    const tags = Array.from({ length: 500 }, (_, i) => `tag-${i}-${'x'.repeat(20)}`);
+  it('keeps whole tags under the character cap', () => {
+    const tags = ['a', 'b', 'c', 'd', 'e', 'f'].map((c) => c.repeat(100));
     const s = buildState({ ...meta, tags });
-    expect(s.tags).toBe(tags.join(', ').slice(0, TAGS_MAX_CHARS));
-    expect(s.tags).toHaveLength(TAGS_MAX_CHARS);
+    expect(s.tags).toBe(tags.slice(0, 4).join(', '));
+    expect(s.tags!.length).toBeLessThanOrEqual(TAGS_MAX_CHARS);
+  });
+
+  it('drops a tag that would exceed the cap', () => {
+    const first = 'a'.repeat(TAGS_MAX_CHARS);
+    const s = buildState({ ...meta, tags: [first, 'b'] });
+    expect(s.tags).toBe(first);
+  });
+
+  it('omits tags when none fit', () => {
+    const s = buildState({ ...meta, tags: ['x'.repeat(TAGS_MAX_CHARS + 1)] });
+    expect(s).not.toHaveProperty('tags');
+  });
+
+  it('caps the description at send time', () => {
+    const s = buildState({ ...meta, description: 'd'.repeat(DESCRIPTION_MAX_CHARS + 500) });
+    expect(s.description).toHaveLength(DESCRIPTION_MAX_CHARS);
+  });
+
+  it('lowercases and de-duplicates tags', () => {
+    const s = buildState({ ...meta, tags: ['Minecraft', 'minecraft', ' Gameplay '] });
+    expect(s.tags).toBe('minecraft, gameplay');
+  });
+
+  it('cleans the description before sending', () => {
+    const s = buildState({
+      ...meta,
+      description: '  Summary https://example.com/x  \n\n\nLinks www.example.com/y\nSecond line  ',
+    });
+    expect(s.description).toBe('Summary\nLinks\nSecond line');
+  });
+
+  it('cleans the description before applying the cap', () => {
+    const links = 'https://example.com/x '.repeat(100);
+    const s = buildState({ ...meta, description: `${links}MEANINGFUL` });
+    expect(s.description).toBe('MEANINGFUL');
+  });
+
+  it('drops tags already present in title, channel, or description', () => {
+    const s = buildState({
+      title: 'Minecraft Hardcore',
+      channel: 'GamerDude',
+      description: 'Survival tips',
+      tags: ['minecraft', 'gamerdude', 'survival', 'gameplay'],
+    });
+    expect(s.tags).toBe('gameplay');
+  });
+
+  it('does not treat a tag as present inside a longer word', () => {
+    const s = buildState({ title: 'Code review', channel: '', tags: ['cod'] });
+    expect(s.tags).toBe('cod');
+  });
+
+  it('keeps a punctuation tag that is not fully present', () => {
+    const s = buildState({ title: 'C programming', channel: '', tags: ['c++'] });
+    expect(s.tags).toBe('c++');
+  });
+
+  it('drops a punctuation tag that is fully present', () => {
+    const s = buildState({ title: 'Learn C++ today', channel: '', tags: ['c++'] });
+    expect(s).not.toHaveProperty('tags');
+  });
+
+  it('matches accented tags across unicode normalization forms', () => {
+    const s = buildState({ title: 'Cafe\u0301', channel: '', tags: ['café'] });
+    expect(s).not.toHaveProperty('tags');
+  });
+
+  it('keeps at most 15 tags', () => {
+    const tags = Array.from({ length: 20 }, (_, i) => `tag${i}`);
+    const s = buildState({ ...meta, tags });
+    expect(s.tags).toBe(tags.slice(0, 15).join(', '));
+  });
+
+  it('skips an oversized tag and keeps later tags that fit', () => {
+    const s = buildState({ ...meta, tags: ['x'.repeat(TAGS_MAX_CHARS + 1), 'short'] });
+    expect(s.tags).toBe('short');
   });
 });
 

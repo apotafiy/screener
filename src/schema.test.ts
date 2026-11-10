@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateSettings } from './schema';
+import { validateSettings, normalizeKeywordLists } from './schema';
 import { defaultSettings } from './defaults';
 import type { Settings } from './types';
 import { Strictness } from './types';
@@ -73,6 +73,46 @@ describe('validateSettings', () => {
     const s = defaultSettings();
     s.schedules[0]!.allowKeywords = [1, 2, 3] as unknown as string[];
     expect(validateSettings(s).errors.some((e) => e.path === 'schedules[0].allowKeywords')).toBe(true);
+  });
+
+  it('rejects criteria longer than 3000 characters', () => {
+    const s = defaultSettings();
+    s.schedules[0]!.allowCriteria = 'a'.repeat(3001);
+    s.schedules[0]!.blockCriteria = 'b'.repeat(3001);
+    const { errors } = validateSettings(s);
+    expect(errors.some((e) => e.path === 'schedules[0].allowCriteria')).toBe(true);
+    expect(errors.some((e) => e.path === 'schedules[0].blockCriteria')).toBe(true);
+  });
+
+  it('accepts criteria at the 3000 character limit', () => {
+    const s = defaultSettings();
+    s.schedules[0]!.allowCriteria = 'a'.repeat(3000);
+    s.schedules[0]!.blockCriteria = 'b'.repeat(3000);
+    expect(validateSettings(s).errors).toEqual([]);
+  });
+
+  it('rejects keyword lists over 10000 characters in total', () => {
+    const s = defaultSettings();
+    s.schedules[0]!.allowKeywords = ['a'.repeat(6000), 'b'.repeat(4001)];
+    s.schedules[0]!.blockKeywords = ['c'.repeat(10001)];
+    const { errors } = validateSettings(s);
+    expect(errors.some((e) => e.path === 'schedules[0].allowKeywords')).toBe(true);
+    expect(errors.some((e) => e.path === 'schedules[0].blockKeywords')).toBe(true);
+  });
+
+  it('accepts keyword lists at the 10000 character limit', () => {
+    const s = defaultSettings();
+    s.schedules[0]!.allowKeywords = ['a'.repeat(5000), 'b'.repeat(5000)];
+    expect(validateSettings(s).errors).toEqual([]);
+  });
+
+  it('normalizes keyword lists without touching criteria', () => {
+    const s = defaultSettings();
+    s.schedules[0]!.allowCriteria = 'keep me';
+    s.schedules[0]!.allowKeywords = [' Linux ', 'linux', 'Gaming', 'gamING'];
+    const out = normalizeKeywordLists(s);
+    expect(out.schedules[0]!.allowKeywords).toEqual(['linux', 'gaming']);
+    expect(out.schedules[0]!.allowCriteria).toBe('keep me');
   });
 
   it('accepts optional fallbackProvider', () => {

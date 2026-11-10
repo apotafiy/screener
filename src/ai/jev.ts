@@ -1,4 +1,5 @@
 import type { Adapter, NoulDecision, Schedule, VideoMetadata } from '../types';
+import { prepareDescription } from '../youtube';
 
 interface NoulQuestion {
   type: 'noul';
@@ -15,7 +16,49 @@ interface DecideResponse {
 }
 
 /** Maximum tag characters sent to the decision model. */
-export const TAGS_MAX_CHARS = 10000;
+export const TAGS_MAX_CHARS = 500;
+
+/** Maximum number of tags sent to the decision model. */
+export const TAGS_MAX_COUNT = 15;
+
+function isWordChar(ch: string): boolean {
+  return ch !== '' && /[\p{L}\p{N}]/u.test(ch);
+}
+
+/** True when `tag` appears as a whole phrase in `haystack` (both normalized). */
+function appearsIn(haystack: string, tag: string): boolean {
+  for (let i = haystack.indexOf(tag); i !== -1; i = haystack.indexOf(tag, i + 1)) {
+    if (!isWordChar(haystack[i - 1] ?? '') && !isWordChar(haystack[i + tag.length] ?? '')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizeText(text: string): string {
+  return text.normalize('NFC').toLowerCase();
+}
+
+/**
+ * Selects tags the rest of the context does not already contain. Tags are
+ * lowercased and de-duplicated, tags repeated in `context` are dropped, and
+ * the result is capped by both count and characters without splitting a tag.
+ */
+function fitTags(tags: string[], context: string, maxChars: number, maxCount: number): string {
+  const haystack = normalizeText(context);
+  let joined = '';
+  let count = 0;
+  for (const tag of new Set(tags.map((t) => normalizeText(t).trim()))) {
+    if (tag === '') continue;
+    if (count >= maxCount) break;
+    if (appearsIn(haystack, tag)) continue;
+    const next = joined ? `${joined}, ${tag}` : tag;
+    if (next.length > maxChars) continue;
+    joined = next;
+    count++;
+  }
+  return joined;
+}
 
 /**
  * Builds the Jev `state`: only the video context the decision needs. The
@@ -23,12 +66,21 @@ export const TAGS_MAX_CHARS = 10000;
  * self-contained, matching the rule ordering.
  */
 export function buildState(meta: VideoMetadata): Record<string, string> {
+  // Clean and cap here too: metadata can arrive from a stale content script
+  // built against an older limit, or without extraction-time cleanup.
+  const description = meta.description ? prepareDescription(meta.description) : '';
   const state: Record<string, string> = { title: meta.title, channel: meta.channel };
-  if (meta.description && meta.description.trim() !== '') {
-    state.description = meta.description.trim();
+  if (description) {
+    state.description = description;
   }
   if (meta.tags && meta.tags.length > 0) {
-    state.tags = meta.tags.join(', ').slice(0, TAGS_MAX_CHARS);
+    const tags = fitTags(
+      meta.tags,
+      [meta.title, meta.channel, description].join('\n'),
+      TAGS_MAX_CHARS,
+      TAGS_MAX_COUNT,
+    );
+    if (tags) state.tags = tags;
   }
   if (meta.category && meta.category.trim() !== '') {
     state.category = meta.category.trim();

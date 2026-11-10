@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Schedule } from '../../types';
+import { CRITERIA_MAX_CHARS } from '../../schema';
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -145,6 +146,7 @@ export function ScheduleCard({
           <label>Allow Criteria</label>
           <textarea
             rows={2}
+            maxLength={CRITERIA_MAX_CHARS}
             placeholder="e.g. Software engineering, Linux, mathematics…"
             value={schedule.allowCriteria}
             onChange={(e) =>
@@ -156,6 +158,7 @@ export function ScheduleCard({
           <label>Block Criteria</label>
           <textarea
             rows={2}
+            maxLength={CRITERIA_MAX_CHARS}
             placeholder="e.g. Gaming, vlogs, reaction content…"
             value={schedule.blockCriteria}
             onChange={(e) =>

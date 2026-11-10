@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { matchList } from './matcher';
+import { matchList, normalizeKeywords } from './matcher';
 
 const meta = { title: 'Minecraft Hardcore Survival', channel: 'GamerDude' };
+
+describe('normalizeKeywords', () => {
+  it('lowercases, trims, and removes duplicates', () => {
+    expect(normalizeKeywords([' Minecraft ', 'minecraft', 'GAMEPLAY', '', '  '])).toEqual([
+      'minecraft',
+      'gameplay',
+    ]);
+  });
+
+  it('preserves first-seen order', () => {
+    expect(normalizeKeywords(['B', 'a', 'b'])).toEqual(['b', 'a']);
+  });
+});
 
 describe('matchList', () => {
   it('matches case-insensitively on title', () => {

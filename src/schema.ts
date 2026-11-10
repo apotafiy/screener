@@ -1,6 +1,7 @@
 import type { PresetId, ProviderConfig, ProviderKind, Schedule, Settings } from './types';
 import { Strictness } from './types';
 import { PRESETS, sameProvider } from './defaults';
+import { normalizeKeywords } from './matcher';
 
 export interface ValidationError {
   path: string;
@@ -10,6 +11,12 @@ export interface ValidationError {
 const VALID_KINDS: ProviderKind[] = ['jev', 'mock'];
 const VALID_PRESETS: PresetId[] = PRESETS.map((p) => p.id);
 const VALID_STRICTNESS: Strictness[] = [Strictness.Low, Strictness.Medium, Strictness.High];
+
+/** Maximum characters per allow/block criteria, which are sent to the model. */
+export const CRITERIA_MAX_CHARS = 3000;
+/** Maximum characters across one keyword list, which is matched locally. */
+const KEYWORDS_MAX_CHARS = 10000;
+const KEYWORDS_MAX_ENTRIES = 500;
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -29,6 +36,22 @@ function isBool(v: unknown): v is boolean {
 
 function isStrArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.every(isStr);
+}
+
+function totalChars(list: string[]): number {
+  return list.reduce((sum, s) => sum + s.length, 0);
+}
+
+/** Lowercases and de-duplicates each schedule's keyword lists. */
+export function normalizeKeywordLists(settings: Settings): Settings {
+  return {
+    ...settings,
+    schedules: settings.schedules.map((s) => ({
+      ...s,
+      allowKeywords: normalizeKeywords(s.allowKeywords),
+      blockKeywords: normalizeKeywords(s.blockKeywords),
+    })),
+  };
 }
 
 function validateProvider(v: unknown, errors: ValidationError[], path: string): ProviderConfig | null {
@@ -90,23 +113,27 @@ function validateSchedule(v: unknown, index: number, errors: ValidationError[]):
   }
   if (!isStr(v.allowCriteria)) {
     errors.push({ path: `${path}.allowCriteria`, message: 'must be a string' });
-  } else if (v.allowCriteria.length > 100000) {
-    errors.push({ path: `${path}.allowCriteria`, message: 'must be at most 100000 characters' });
+  } else if (v.allowCriteria.length > CRITERIA_MAX_CHARS) {
+    errors.push({ path: `${path}.allowCriteria`, message: `must be at most ${CRITERIA_MAX_CHARS} characters` });
   }
   if (!isStr(v.blockCriteria)) {
     errors.push({ path: `${path}.blockCriteria`, message: 'must be a string' });
-  } else if (v.blockCriteria.length > 100000) {
-    errors.push({ path: `${path}.blockCriteria`, message: 'must be at most 100000 characters' });
+  } else if (v.blockCriteria.length > CRITERIA_MAX_CHARS) {
+    errors.push({ path: `${path}.blockCriteria`, message: `must be at most ${CRITERIA_MAX_CHARS} characters` });
   }
   if (!isStrArray(v.allowKeywords)) {
     errors.push({ path: `${path}.allowKeywords`, message: 'must be an array of strings' });
-  } else if (v.allowKeywords.length > 500) {
-    errors.push({ path: `${path}.allowKeywords`, message: 'must have at most 500 entries' });
+  } else if (v.allowKeywords.length > KEYWORDS_MAX_ENTRIES) {
+    errors.push({ path: `${path}.allowKeywords`, message: `must have at most ${KEYWORDS_MAX_ENTRIES} entries` });
+  } else if (totalChars(v.allowKeywords) > KEYWORDS_MAX_CHARS) {
+    errors.push({ path: `${path}.allowKeywords`, message: `must be at most ${KEYWORDS_MAX_CHARS} characters in total` });
   }
   if (!isStrArray(v.blockKeywords)) {
     errors.push({ path: `${path}.blockKeywords`, message: 'must be an array of strings' });
-  } else if (v.blockKeywords.length > 500) {
-    errors.push({ path: `${path}.blockKeywords`, message: 'must have at most 500 entries' });
+  } else if (v.blockKeywords.length > KEYWORDS_MAX_ENTRIES) {
+    errors.push({ path: `${path}.blockKeywords`, message: `must have at most ${KEYWORDS_MAX_ENTRIES} entries` });
+  } else if (totalChars(v.blockKeywords) > KEYWORDS_MAX_CHARS) {
+    errors.push({ path: `${path}.blockKeywords`, message: `must be at most ${KEYWORDS_MAX_CHARS} characters in total` });
   }
   return v as unknown as Schedule;
 }

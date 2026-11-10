@@ -10,7 +10,7 @@ import {
   loadFallbackApiKey,
   saveFallbackApiKey,
 } from '../storage';
-import { validateSettings, type ValidationError } from '../schema';
+import { validateSettings, normalizeKeywordLists, type ValidationError } from '../schema';
 import { ProviderSection } from './components/ProviderSection';
 import { SchedulesSection, uid } from './components/SchedulesSection';
 import { TestSection } from './components/TestSection';
@@ -97,7 +97,9 @@ export function App() {
     const schedulesWithIds = settings.schedules.map((s) =>
       s.id ? s : { ...s, id: uid() },
     );
-    const updated = { ...settings, schedules: schedulesWithIds };
+    // Normalize keyword lists on save; doing it per keystroke can delete a line
+    // while the user is still editing it into a duplicate.
+    const updated = normalizeKeywordLists({ ...settings, schedules: schedulesWithIds });
 
     const urls: { pattern: string; label: string }[] = [];
     if (updated.provider.kind !== 'mock') {
@@ -144,8 +146,9 @@ export function App() {
 
   const handleImport = useCallback(
     async (imported: Settings) => {
-      setSettings(imported);
-      await saveSettings(imported);
+      const normalized = normalizeKeywordLists(imported);
+      setSettings(normalized);
+      await saveSettings(normalized);
     },
     [],
   );

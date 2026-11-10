@@ -4,6 +4,7 @@ import {
   parsePlayerResponse,
   fetchMetadataFromPlayer,
   fetchMetadataFromWatchPage,
+  DESCRIPTION_MAX_CHARS,
 } from './youtube';
 
 afterEach(() => {
@@ -110,6 +111,42 @@ describe('fetchMetadataFromPlayer', () => {
     expect(url).toBe('https://www.youtube.com/youtubei/v1/player');
     expect(init?.method).toBe('POST');
     expect(JSON.parse(String(init?.body))).toMatchObject({ videoId: 'abc' });
+  });
+
+  it('caps the description', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      playerJson({ shortDescription: 'x'.repeat(DESCRIPTION_MAX_CHARS + 500) }),
+    ));
+    const meta = await fetchMetadataFromPlayer('abc', origin);
+    expect(meta!.description).toHaveLength(DESCRIPTION_MAX_CHARS);
+  });
+
+  it('strips urls and blank lines from the description', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      playerJson({
+        shortDescription:
+          '  Summary https://example.com/x  \n\n\nLinks www.example.com/y\nSecond line\n(Bit.ly/abc)\n(youtu.be/abc)\n---  ',
+      }),
+    ));
+    const meta = await fetchMetadataFromPlayer('abc', origin);
+    expect(meta!.description).toBe('Summary\nLinks\nSecond line');
+  });
+
+  it('keeps text glued to a url', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      playerJson({ shortDescription: 'https://example.com/fooをご覧ください' }),
+    ));
+    const meta = await fetchMetadataFromPlayer('abc', origin);
+    expect(meta!.description).toBe('をご覧ください');
+  });
+
+  it('cleans before applying the description cap', async () => {
+    const links = 'https://example.com/x '.repeat(100);
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      playerJson({ shortDescription: `${links}MEANINGFUL` }),
+    ));
+    const meta = await fetchMetadataFromPlayer('abc', origin);
+    expect(meta!.description).toBe('MEANINGFUL');
   });
 
   it('uses the current page origin for mobile/music hosts', async () => {

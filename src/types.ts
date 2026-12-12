@@ -167,6 +167,8 @@ export interface LogEntry {
   timestamp: number;
   videoId: string;
   title: string;
+  /** Which surface produced this decision. Missing on older rows. */
+  surface?: EvaluationSource;
   /** Which schedule made this decision, when one was involved. */
   scheduleId?: string;
   scheduleName?: string;

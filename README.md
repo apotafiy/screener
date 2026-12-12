@@ -62,7 +62,7 @@ The result shows verdict, source, and latency — plus the calibrated probabilit
 
 ### Decision log
 
-Every schedule's decision is recorded (last 1000 entries) with timestamp, video id, title, schedule name, strictness level, verdict, source (`keyword`/`ai`/`cache`/`error`/`empty`/`bypass`/`dormant`), and details — the matched keyword, the error text, or the calibrated match percentages (for example, `80% match on block criteria. 24% match on allow criteria.`) for AI and cache verdicts. Close-call blocks are tagged. A stacked check writes one row per schedule, including cache hits and bypassed schedules, while the blocked stats count each video once. Clear it from Options.
+Every watch decision is recorded (last 1000 entries) with timestamp, video id, title, surface (`watch`, `search`, `trending`, or `subscriptions`), schedule name, strictness level, verdict, source (`keyword`/`ai`/`cache`/`error`/`empty`/`bypass`), and details — the matched keyword, the error text, or the calibrated match percentages (for example, `80% match on block criteria. 24% match on allow criteria.`) for AI and cache verdicts. Close-call blocks are tagged. A stacked check writes one row per schedule, including cache hits and bypassed schedules. Feed decisions are not logged yet; that work resumes with the search-feed UI. The search query is never stored. Preview/test checks are not logged. Clear it from Options.
 
 ### Blocked stats
 

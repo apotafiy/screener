@@ -34,6 +34,7 @@ import { judge } from '../ai/judge';
 import { isCloseCallBlock, verdictFromNouls } from '../ai/decisions';
 import { fallbackDecisions, finalizeJudgement, judgementFromCache } from '../outcome';
 import { fetchMetadataFromWatchPage, prepareDescription } from '../youtube';
+import { appendLogs, buildLogEntries } from '../log';
 import { loadBlockedSummary, recordBlocked } from '../stats';
 import { addTempAllows, loadTempAllows, saveTempAllows, pruneTempAllows } from '../temp-allows';
 import { withLock } from '../mutex';
@@ -458,6 +459,26 @@ async function recordBlockedDecision(final: FinalJudgement): Promise<void> {
   if (final.verdict === 'block') await recordBlocked();
 }
 
+/** Writes one check's per-schedule decisions to the audit log. */
+async function recordAuditLog(
+  videoId: string,
+  surface: EvaluationSource,
+  final: FinalJudgement,
+  decisions: Judgement[],
+  meta: VideoMetadata | null,
+  strictness?: Strictness,
+): Promise<void> {
+  if (final.source === VerdictSource.Dormant) return; // off-schedule: not logged
+  await appendLogs(buildLogEntries({
+    timestamp: Date.now(),
+    videoId,
+    title: meta?.title ?? videoId,
+    surface,
+    decisions,
+    strictness,
+  }));
+}
+
 // ---------------------------------------------------------------------------
 // badge
 // ---------------------------------------------------------------------------
@@ -576,10 +597,12 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
   let meta: VideoMetadata | null = null;
   let primaryLabel: string | undefined;
   let tempBypassEnabled = false;
+  let strictness: Strictness | undefined;
 
   try {
     const settings = await loadSettings();
     tempBypassEnabled = settings.allowTempBypass !== false;
+    strictness = settings.strictness ?? Strictness.Medium;
     primaryLabel = providerLabel(settings.provider);
     const result = await evaluate(videoId, tabId, settings, { source: EvaluationSource.Watch });
     decisions = result.decisions;
@@ -615,6 +638,11 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
 
   // Bookkeeping must never prevent the response from being sent.
   try {
+    await recordAuditLog(videoId, EvaluationSource.Watch, final, decisions, meta, strictness);
+  } catch (e) {
+    console.warn('Screener: failed to record decision log', e);
+  }
+  try {
     await recordBlockedDecision(final);
   } catch (e) {
     console.warn('Screener: failed to record blocked stat', e);
@@ -638,7 +666,7 @@ async function handleFeedVideo(
   tabId: number,
   surface: EvaluationSource,
 ): Promise<ScreenVideoResponse> {
-  // TODO: add per-decision audit logging for feed results (Stage 3).
+  // TODO: log feed decisions and count feed blocks when search-feed work resumes.
   try {
     const settings = await loadSettings();
     const result = await evaluate(videoId, tabId, settings, {

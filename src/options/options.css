@@ -215,12 +215,13 @@ button.small { padding: 4px 10px; font-size: 12px; }
 #log-table th, #log-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border-soft); vertical-align: top; }
 #log-table th { position: sticky; top: 0; background: var(--panel); font-weight: 600; font-size: 11px; }
 #log-table .log-time { width: 19%; font-variant-numeric: tabular-nums; }
-#log-table .log-title { width: 16%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#log-table .log-schedule { width: 11%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#log-table .log-title { width: 14%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#log-table .log-schedule { width: 9%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#log-table .log-surface { width: 9%; overflow-wrap: anywhere; }
 #log-table .log-strictness { width: 10%; white-space: nowrap; }
-#log-table .log-verdict { width: 8%; white-space: nowrap; }
-#log-table .log-source { width: 9%; white-space: nowrap; }
-#log-table .log-details { width: 27%; overflow-wrap: anywhere; }
+#log-table .log-verdict { width: 7%; white-space: nowrap; }
+#log-table .log-source { width: 10%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#log-table .log-details { width: 22%; overflow-wrap: anywhere; }
 .log-allow { color: #2e7d32; }
 .log-block { color: #c62828; }
 .log-close-call {

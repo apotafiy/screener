@@ -4,7 +4,7 @@
   "short_name": "Screener",
   "description": "Blocks content that doesn't match your acceptance criteria, on a schedule you define. Currently supports YouTube, with more platforms planned.",
   "version": "1.0.0",
-  "minimum_chrome_version": "102",
+  "minimum_chrome_version": "112",
   "permissions": ["storage", "alarms"],
   "host_permissions": ["*://*.youtube.com/*"],
   "optional_host_permissions": ["https://*/*", "http://localhost/*"],

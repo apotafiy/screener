@@ -117,15 +117,26 @@ export async function cachePut(
   hash: string,
   nouls: NoulDecision,
   title?: string,
+  thinMetadata = true,
 ): Promise<void> {
   await withLock(async () => {
     const entries = await load();
     const idx = findIndex(entries, videoId, hash);
-    // Remove any existing entry for this key (concurrent-write dedup,
-    // or unifies with subsequent .push to promote it to the LRU end).
-    if (idx !== -1) entries.splice(idx, 1);
+    if (idx !== -1) {
+      const existing = entries[idx]!;
+      // Do not let a thin decision replace a richer one. This can happen when
+      // concurrent feed and watch checks race on the same cache key.
+      if (existing.thinMetadata === false && thinMetadata) {
+        entries.splice(idx, 1);
+        entries.push(existing);
+        await persist(entries);
+        return;
+      }
+      // Remove the old entry; the new one is pushed at the LRU end.
+      entries.splice(idx, 1);
+    }
 
-    entries.push({ videoId, criteriaHash: hash, nouls, title });
+    entries.push({ videoId, criteriaHash: hash, nouls, title, thinMetadata });
     evictToCap(entries, MAX_ENTRIES);
     await persist(entries);
   });

@@ -121,6 +121,39 @@ describe('cacheGet/cachePut', () => {
     const got = await cacheGet('vid1', 'hash1');
     expect(got?.title).toBeUndefined();
   });
+
+  it('defaults thinMetadata to true', async () => {
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 });
+    const got = await cacheGet('vid1', 'hash1');
+    expect(got?.thinMetadata).toBe(true);
+  });
+
+  it('round-trips thinMetadata', async () => {
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, 'Title', true);
+    const got = await cacheGet('vid1', 'hash1');
+    expect(got?.thinMetadata).toBe(true);
+  });
+
+  it('replaces a thin entry with a rich one', async () => {
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.9 }, 'Title', true);
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.1 }, 'Title', false);
+    const got = await cacheGet('vid1', 'hash1');
+    expect(got?.thinMetadata).toBe(false);
+    expect(got?.nouls).toEqual({ matchesBlock: 0.1 });
+  });
+
+  it('keeps and promotes a rich entry when a thin write arrives', async () => {
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, 'Title', false);
+    await cachePut('vid2', 'hash2', { matchesBlock: 0.5 }, 'Other', false);
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.01 }, 'Title', true);
+
+    const got = await cacheGet('vid1', 'hash1');
+    expect(got?.thinMetadata).toBe(false);
+    expect(got?.nouls).toEqual({ matchesBlock: 0.98 });
+
+    const entries = store.get('verdictCache') as CacheEntry[];
+    expect(entries.map((e) => e.videoId)).toEqual(['vid2', 'vid1']);
+  });
 });
 
 describe('findCached', () => {

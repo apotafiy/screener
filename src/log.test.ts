@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import type { LogEntry } from './types';
-import { VerdictSource } from './types';
-import { appendLogs, clearLog, loadLog } from './log';
+import { EvaluationSource, Strictness, VerdictSource } from './types';
+import { appendLogs, buildLogEntries, clearLog, loadLog } from './log';
 
 const store = new Map<string, unknown>();
 beforeEach(() => {
@@ -34,6 +34,82 @@ function entry(i: number): LogEntry {
     source: VerdictSource.Cache,
   };
 }
+
+describe('buildLogEntries', () => {
+  it('builds one row per decision and carries the surface', () => {
+    const entries = buildLogEntries({
+      timestamp: 123,
+      videoId: 'v1',
+      title: 'A video',
+      surface: EvaluationSource.Search,
+      strictness: Strictness.Medium,
+      decisions: [
+        {
+          verdict: 'block',
+          source: VerdictSource.Ai,
+          scheduleId: 's1',
+          scheduleName: 'Work hours',
+          reason: 'matches block criteria',
+          nouls: { matchesBlock: 0.92 },
+          lowConfidence: true,
+          viaFallback: true,
+        },
+        {
+          verdict: 'allow',
+          source: VerdictSource.Bypass,
+          scheduleId: 's2',
+          scheduleName: 'Evening',
+        },
+        {
+          verdict: 'allow',
+          source: VerdictSource.Error,
+          scheduleId: 's3',
+          scheduleName: 'Late',
+          error: 'timed out',
+        },
+      ],
+    });
+
+    expect(entries).toHaveLength(3);
+    expect(entries.map((e) => e.timestamp)).toEqual([123, 123, 123]);
+    expect(entries[0]).toMatchObject({
+      timestamp: 123,
+      videoId: 'v1',
+      title: 'A video',
+      surface: EvaluationSource.Search,
+      scheduleId: 's1',
+      scheduleName: 'Work hours',
+      verdict: 'block',
+      source: VerdictSource.Ai,
+      reason: 'matches block criteria',
+      nouls: { matchesBlock: 0.92 },
+      lowConfidence: true,
+      viaFallback: true,
+      strictness: Strictness.Medium,
+    });
+    expect(entries[1]).toMatchObject({
+      surface: EvaluationSource.Search,
+      scheduleId: 's2',
+      source: VerdictSource.Bypass,
+    });
+    expect(entries[2]).toMatchObject({
+      surface: EvaluationSource.Search,
+      scheduleId: 's3',
+      source: VerdictSource.Error,
+      error: 'timed out',
+    });
+  });
+
+  it('returns no rows for no decisions', () => {
+    expect(buildLogEntries({
+      timestamp: 1,
+      videoId: 'v1',
+      title: 'A video',
+      surface: EvaluationSource.Watch,
+      decisions: [],
+    })).toEqual([]);
+  });
+});
 
 describe('appendLogs', () => {
   it('appends a batch in order', async () => {

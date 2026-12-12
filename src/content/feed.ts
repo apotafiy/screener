@@ -472,6 +472,20 @@ function queryDeep<T extends Element>(container: ParentNode, selector: string): 
     if (queueIndex !== -1) sendQueue.splice(queueIndex, 1);
     stopTrackingCard(state);
     lastVideoIdByCard.delete(state.card);
+    // A card can still be connected when its response arrives after its link
+    // changed. Restore it so a pending hide cannot strand it invisible/inert,
+    // but leave a recycled card for scan() to hide or enqueue against its new
+    // video.
+    let restored = false;
+    if (state.card.isConnected) {
+      const currentVideoId = videoIdFor(state.card);
+      if (currentVideoId === null || currentVideoId === state.videoId) {
+        showCard(state.card);
+        restored = true;
+      }
+    }
+    // The early block may have been anchored to this pending card.
+    if (restored) refreshEarlyBlock();
   }
 
   /**
@@ -500,9 +514,13 @@ function queryDeep<T extends Element>(container: ParentNode, selector: string): 
     return response.verdict === 'block' && response.lowConfidence !== true;
   }
 
-  /** True when the card still points at the video this check was for. */
+  /**
+   * True when the card still points at the video this check was for and is
+   * still a direct result. A card moved into a side shelf must not be hidden.
+   */
   function isCurrentCardVideo(state: CardState): boolean {
     return state.card.isConnected
+      && isDirectResult(state.card)
       && lastVideoIdByCard.get(state.card) === state.videoId
       && videoIdFor(state.card) === state.videoId;
   }
@@ -636,9 +654,15 @@ function queryDeep<T extends Element>(container: ParentNode, selector: string): 
       }
 
       const videoId = videoIdFor(card);
-      // No link yet: a recycled card may still be mounting. Keep any previous
-      // hiding state; there is nothing to screen until an id appears.
-      if (!videoId) continue;
+      // No link yet: a recycled card may still be mounting. Keep a live
+      // state's hide, but restore an orphaned pending card so it cannot stay
+      // invisible/inert if the link never returns.
+      if (!videoId) {
+        if (!cardStates.get(card) && card.classList.contains('screener-pending-card')) {
+          showCard(card);
+        }
+        continue;
+      }
 
       // Re-rendered or reused copy of a video that is already blocked.
       if (blockedVideoIds.has(videoId)) {

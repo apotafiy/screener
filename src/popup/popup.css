@@ -54,20 +54,15 @@ header span { display: block; font-size: 12px; color: var(--text-muted); margin-
 }
 .sched-time { flex: none; color: var(--text-muted); }
 
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.stats-grid div {
+.blocked-today {
   text-align: center;
-  padding: 8px 4px;
+  padding: 10px 8px;
   border-radius: 6px;
   background: var(--panel);
+  margin-bottom: 14px;
 }
 
-.stat-val { display: block; font-size: 18px; font-weight: 600; }
+.stat-val { display: block; font-size: 24px; font-weight: 600; }
 .stat-lbl { display: block; font-size: 10px; color: var(--text-muted); margin-top: 2px; }
 
 footer { text-align: center; }

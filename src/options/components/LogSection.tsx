@@ -90,6 +90,7 @@ export function LogSection() {
                 <th className="log-time">Time</th>
                 <th className="log-title">Title</th>
                 <th className="log-schedule">Schedule</th>
+                <th className="log-surface">Surface</th>
                 <th className="log-strictness" title="Strictness level in effect for this check">
                   Strictness
                 </th>
@@ -116,6 +117,9 @@ export function LogSection() {
                     <td className="log-schedule" title={e.scheduleName ?? undefined}>
                       {e.scheduleName ?? '—'}
                     </td>
+                    <td className="log-surface" title={e.surface ?? undefined}>
+                      {e.surface ?? '—'}
+                    </td>
                     <td className="log-strictness">
                       {strictnessLabel(e.strictness)}
                     </td>
@@ -128,7 +132,7 @@ export function LogSection() {
                     </td>
                     <td
                       className="log-source"
-                      title={e.viaFallback ? 'Backup provider used' : undefined}
+                      title={`${e.source}${e.viaFallback ? ' (backup provider used)' : ''}`}
                     >
                       {e.source}
                       {e.viaFallback ? '*' : ''}

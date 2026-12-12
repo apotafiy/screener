@@ -1,8 +1,38 @@
-import type { LogEntry } from './types';
+import type { EvaluationSource, Judgement, LogEntry, Strictness } from './types';
 import { withLock } from './mutex';
 
 const LOG_KEY = 'decisionLog';
 const MAX_ENTRIES = 1000;
+
+export interface LogEntryBatch {
+  timestamp: number;
+  videoId: string;
+  title: string;
+  surface: EvaluationSource;
+  decisions: Judgement[];
+  strictness?: Strictness;
+}
+
+/** Projects one check's per-schedule judgements into audit rows. */
+export function buildLogEntries(batch: LogEntryBatch): LogEntry[] {
+  const { timestamp, videoId, title, surface, decisions, strictness } = batch;
+  return decisions.map((d) => ({
+    timestamp,
+    videoId,
+    title,
+    surface,
+    scheduleId: d.scheduleId,
+    scheduleName: d.scheduleName,
+    verdict: d.verdict,
+    reason: d.reason,
+    source: d.source,
+    error: d.error,
+    viaFallback: d.viaFallback,
+    strictness,
+    lowConfidence: d.lowConfidence,
+    nouls: d.nouls,
+  }));
+}
 
 export async function loadLog(): Promise<LogEntry[]> {
   const raw = await chrome.storage.local.get(LOG_KEY);

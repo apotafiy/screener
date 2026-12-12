@@ -28,14 +28,14 @@ import {
   unbypassedSchedules,
 } from '../schedule';
 import { matchList } from '../matcher';
-import { criteriaHash, cachePut, findCached } from '../cache';
+import { criteriaHash, cacheGet, cachePut, findCached, type CacheHit } from '../cache';
 import { presetById } from '../defaults';
 import { judge } from '../ai/judge';
 import { isCloseCallBlock, verdictFromNouls } from '../ai/decisions';
 import { fallbackDecisions, finalizeJudgement, judgementFromCache } from '../outcome';
 import { fetchMetadataFromWatchPage, prepareDescription } from '../youtube';
-import { appendLogs } from '../log';
-import { recordStats, loadStats, type StatField } from '../stats';
+import { appendLogs, buildLogEntries } from '../log';
+import { loadBlockedSummary, recordBlocked } from '../stats';
 import { addTempAllows, loadTempAllows, saveTempAllows, pruneTempAllows } from '../temp-allows';
 import { withLock } from '../mutex';
 
@@ -373,20 +373,44 @@ async function evaluate(
 
     // cache — primary slot first, then the fallback slot when it differs.
     const hit = await findCached(videoId, primaryHash, fallbackHash);
-    if (hit) {
+    // Watch checks can fill a missing description from the open tab. A feed
+    // check cannot, so do not let a thin feed entry skip a richer watch check.
+    const canAddDescription = options.shouldTabScrape !== false;
+    const deferredHit = hit && canAddDescription && hit.entry.thinMetadata !== false
+      ? hit
+      : null;
+
+    /** Applies a cache hit to this schedule and records its audit context. */
+    const applyCacheHit = (cacheHit: CacheHit): Judgement => {
       const judgement = judgementFromCache(
-        hit.entry,
+        cacheHit.entry,
         schedule,
         instanceKey,
         strictness,
-        hit.viaFallback,
+        cacheHit.viaFallback,
       );
       decisions.push(judgement);
-      if (hit.entry.title) {
-        cacheMeta = { title: hit.entry.title, channel: '' };
-        logSubject = videoLabel(videoId, hit.entry.title);
+      if (cacheHit.entry.title) {
+        cacheMeta = { title: cacheHit.entry.title, channel: '' };
+        logSubject = videoLabel(videoId, cacheHit.entry.title);
       }
       log(`schedule "${schedule.name}" -> ${judgement.verdict} (cache)`);
+      return judgement;
+    };
+
+    // A thin primary entry must not shadow a richer fallback entry. The thin
+    // primary stays available to feed checks, which cannot add a description.
+    if (deferredHit && !deferredHit.viaFallback && fallbackHash && fallbackHash !== primaryHash) {
+      const fallbackHit = await cacheGet(videoId, fallbackHash);
+      if (fallbackHit && fallbackHit.thinMetadata === false) {
+        const judgement = applyCacheHit({ entry: fallbackHit, viaFallback: true });
+        if (judgement.verdict === 'block') return buildResult();
+        continue;
+      }
+    }
+
+    if (hit && !deferredHit) {
+      const judgement = applyCacheHit(hit);
       if (judgement.verdict === 'block') return buildResult();
       continue;
     }
@@ -396,6 +420,12 @@ async function evaluate(
         ? await options.metadataLimiter.run(loadMetadata)
         : await loadMetadata();
       if (!loaded) {
+        if (deferredHit) {
+          log(`metadata unavailable; using thin cache entry for "${schedule.name}"`);
+          const judgement = applyCacheHit(deferredHit);
+          if (judgement.verdict === 'block') return buildResult();
+          continue;
+        }
         log('metadata unavailable');
         console.error(`Screener: could not read metadata for ${videoId}`);
         decisions.push({
@@ -413,6 +443,17 @@ async function evaluate(
       log(`metadata from ${metadataSource}`);
     }
 
+    if (deferredHit && !metadata.description) {
+      // The watch page could not add a description either, so the thin entry
+      // is still the best evidence available.
+      const judgement = applyCacheHit(deferredHit);
+      if (judgement.verdict === 'block') return buildResult();
+      continue;
+    }
+    if (deferredHit) {
+      log(`schedule "${schedule.name}" has a thin cache entry; re-evaluating with description`);
+    }
+
     const decision = await decide(schedule, metadata, settings, options.aiLimiter);
     const detail = decision.judgement.lowConfidence
       ? `${decision.judgement.reason ?? ''} (close call)`.trim()
@@ -424,6 +465,14 @@ async function evaluate(
 
     if (!decision.nouls) {
       if (decision.judgement.source === VerdictSource.Error) {
+        if (deferredHit) {
+          // Better to use the last known verdict than to fail open when the
+          // provider is unavailable; the console still records the failure.
+          log(`AI failed; using thin cache entry for "${schedule.name}"`);
+          const judgement = applyCacheHit(deferredHit);
+          if (judgement.verdict === 'block') return buildResult();
+          continue;
+        }
         console.error('Screener: AI call failed', decision.judgement.error);
         const detail = settings.fallbackProvider
           ? `the ${providerLabel(settings.provider)} API (primary) and the ${providerLabel(settings.fallbackProvider)} API (backup)`
@@ -441,7 +490,13 @@ async function evaluate(
     }
 
     const cacheHash = decision.judgement.viaFallback && fallbackHash ? fallbackHash : primaryHash;
-    await cachePut(videoId, cacheHash, decision.nouls, metadata.title);
+    await cachePut(
+      videoId,
+      cacheHash,
+      decision.nouls,
+      metadata.title,
+      !metadata.description,
+    );
     decisions.push({
       ...decision.judgement,
       nouls: decision.nouls,
@@ -454,39 +509,29 @@ async function evaluate(
   return buildResult();
 }
 
-/** Writes the final outcome to stats and the per-schedule decision log. */
-async function recordDecisions(
+/** Increments the daily blocked counter once for a completed block. */
+async function recordBlockedDecision(final: FinalJudgement): Promise<void> {
+  if (final.verdict === 'block') await recordBlocked();
+}
+
+/** Writes one check's per-schedule decisions to the audit log. */
+async function recordAuditLog(
   videoId: string,
+  surface: EvaluationSource,
   final: FinalJudgement,
   decisions: Judgement[],
   meta: VideoMetadata | null,
   strictness?: Strictness,
 ): Promise<void> {
   if (final.source === VerdictSource.Dormant) return; // off-schedule: not logged
-
-  // Stats stay per video; the log gets one row per schedule.
-  const fields: StatField[] = ['checked', final.verdict === 'block' ? 'blocked' : 'allowed'];
-  if (final.source === VerdictSource.Cache) fields.push('cached');
-  if (final.source === VerdictSource.Error) fields.push('errors');
-  await recordStats(fields);
-
-  const timestamp = Date.now();
-  const title = meta?.title ?? videoId;
-  await appendLogs(decisions.map((d) => ({
-    timestamp,
+  await appendLogs(buildLogEntries({
+    timestamp: Date.now(),
     videoId,
-    title,
-    scheduleId: d.scheduleId,
-    scheduleName: d.scheduleName,
-    verdict: d.verdict,
-    reason: d.reason,
-    source: d.source,
-    error: d.error,
-    viaFallback: d.viaFallback,
+    title: meta?.title ?? videoId,
+    surface,
+    decisions,
     strictness,
-    lowConfidence: d.lowConfidence,
-    nouls: d.nouls,
-  })));
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -648,9 +693,14 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
 
   // Bookkeeping must never prevent the response from being sent.
   try {
-    await recordDecisions(videoId, final, decisions, meta, strictness);
+    await recordAuditLog(videoId, EvaluationSource.Watch, final, decisions, meta, strictness);
   } catch (e) {
-    console.warn('Screener: failed to record decision', e);
+    console.warn('Screener: failed to record decision log', e);
+  }
+  try {
+    await recordBlockedDecision(final);
+  } catch (e) {
+    console.warn('Screener: failed to record blocked stat', e);
   }
 
   return {
@@ -663,15 +713,15 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
 }
 
 /**
- * Screens one feed card without recording audit/log/stats side effects yet.
- * The content script uses the verdict to reveal or remove the card.
+ * Screens one feed card. Feed audit logging and blocked stats are deferred
+ * until the search-feed UI work resumes.
  */
 async function handleFeedVideo(
   videoId: string,
   tabId: number,
   surface: EvaluationSource,
 ): Promise<ScreenVideoResponse> {
-  // TODO: add per-decision audit logging for feed results (Stage 3).
+  // TODO: log feed decisions and count feed blocks when search-feed work resumes.
   try {
     const settings = await loadSettings();
     const result = await evaluate(videoId, tabId, settings, {
@@ -708,7 +758,7 @@ async function handleExtensionStatus(): Promise<ExtensionStatusResponse> {
     const settings = await loadSettings();
     const now = Date.now();
     const active = findActiveSchedules(settings.schedules, now);
-    const stats = await loadStats();
+    const blockedStats = await loadBlockedSummary();
     return {
       type: MessageType.ExtensionStatusResult,
       schedules: active.map(({ schedule, windowEndTs }) => ({
@@ -716,13 +766,13 @@ async function handleExtensionStatus(): Promise<ExtensionStatusResponse> {
         name: schedule.name,
         windowEndTs,
       })),
-      stats,
+      blockedStats,
     };
   } catch {
     return {
       type: MessageType.ExtensionStatusResult,
       schedules: [],
-      stats: { date: '', checked: 0, blocked: 0, allowed: 0, cached: 0, errors: 0 },
+      blockedStats: { today: 0, week: 0, month: 0, allTime: 0 },
     };
   }
 }

@@ -38,7 +38,6 @@ export function App() {
     return () => clearTimeout(timer);
   }, [status, now]);
 
-  const s = status?.stats;
   const schedules = (status?.schedules ?? []).filter((x) => x.windowEndTs > now);
 
   return (
@@ -74,13 +73,10 @@ export function App() {
           </>
         )}
       </header>
-      {s && (
-        <div className="stats-grid">
-          <div><span className="stat-val">{s.checked}</span><span className="stat-lbl">Checked</span></div>
-          <div><span className="stat-val">{s.blocked}</span><span className="stat-lbl">Blocked</span></div>
-          <div><span className="stat-val">{s.allowed}</span><span className="stat-lbl">Allowed</span></div>
-          <div><span className="stat-val">{s.cached}</span><span className="stat-lbl">Cached</span></div>
-          <div><span className="stat-val">{s.errors}</span><span className="stat-lbl">Errors</span></div>
+      {status && (
+        <div className="blocked-today">
+          <span className="stat-val">{status.blockedStats.today}</span>
+          <span className="stat-lbl">Videos Blocked Today</span>
         </div>
       )}
       <footer>

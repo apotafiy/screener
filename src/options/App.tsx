@@ -15,6 +15,7 @@ import { ProviderSection } from './components/ProviderSection';
 import { SchedulesSection, uid } from './components/SchedulesSection';
 import { TestSection } from './components/TestSection';
 import { LogSection } from './components/LogSection';
+import { StatsSection } from './components/StatsSection';
 import { ImportExportSection } from './components/ImportExportSection';
 import { Toast } from './components/Toast';
 import { Help } from './components/Help';
@@ -305,6 +306,11 @@ export function App() {
           Save All Settings
         </button>
       </div>
+
+      <section>
+        <h2>Blocked</h2>
+        <StatsSection />
+      </section>
 
       <div style={{ textAlign: 'center', marginTop: '20px' }}>
         <button

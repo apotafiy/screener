@@ -153,13 +153,14 @@ export interface TempAllow {
   windowEndTs: number;
 }
 
-export interface Stats {
-  date: string; // YYYY-MM-DD, local
-  checked: number;
-  blocked: number;
-  allowed: number;
-  cached: number;
-  errors: number;
+/** Blocked-video counts across local calendar periods. */
+export interface BlockedStatsSummary {
+  today: number;
+  /** Monday-start week, including today. */
+  week: number;
+  /** Month-to-date. */
+  month: number;
+  allTime: number;
 }
 
 export interface LogEntry {
@@ -254,7 +255,7 @@ export interface ExtensionStatusResponse {
   type: MessageType.ExtensionStatusResult;
   /** Every schedule active now, in list order. */
   schedules: ActiveScheduleStatus[];
-  stats: Stats;
+  blockedStats: BlockedStatsSummary;
 }
 
 export interface MetadataScrapeResponse {

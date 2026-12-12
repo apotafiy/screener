@@ -34,8 +34,7 @@ import { judge } from '../ai/judge';
 import { isCloseCallBlock, verdictFromNouls } from '../ai/decisions';
 import { fallbackDecisions, finalizeJudgement, judgementFromCache } from '../outcome';
 import { fetchMetadataFromWatchPage, prepareDescription } from '../youtube';
-import { appendLogs } from '../log';
-import { recordStats, loadStats, type StatField } from '../stats';
+import { loadBlockedSummary, recordBlocked } from '../stats';
 import { addTempAllows, loadTempAllows, saveTempAllows, pruneTempAllows } from '../temp-allows';
 import { withLock } from '../mutex';
 
@@ -454,39 +453,9 @@ async function evaluate(
   return buildResult();
 }
 
-/** Writes the final outcome to stats and the per-schedule decision log. */
-async function recordDecisions(
-  videoId: string,
-  final: FinalJudgement,
-  decisions: Judgement[],
-  meta: VideoMetadata | null,
-  strictness?: Strictness,
-): Promise<void> {
-  if (final.source === VerdictSource.Dormant) return; // off-schedule: not logged
-
-  // Stats stay per video; the log gets one row per schedule.
-  const fields: StatField[] = ['checked', final.verdict === 'block' ? 'blocked' : 'allowed'];
-  if (final.source === VerdictSource.Cache) fields.push('cached');
-  if (final.source === VerdictSource.Error) fields.push('errors');
-  await recordStats(fields);
-
-  const timestamp = Date.now();
-  const title = meta?.title ?? videoId;
-  await appendLogs(decisions.map((d) => ({
-    timestamp,
-    videoId,
-    title,
-    scheduleId: d.scheduleId,
-    scheduleName: d.scheduleName,
-    verdict: d.verdict,
-    reason: d.reason,
-    source: d.source,
-    error: d.error,
-    viaFallback: d.viaFallback,
-    strictness,
-    lowConfidence: d.lowConfidence,
-    nouls: d.nouls,
-  })));
+/** Increments the daily blocked counter once for a completed block. */
+async function recordBlockedDecision(final: FinalJudgement): Promise<void> {
+  if (final.verdict === 'block') await recordBlocked();
 }
 
 // ---------------------------------------------------------------------------
@@ -607,12 +576,10 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
   let meta: VideoMetadata | null = null;
   let primaryLabel: string | undefined;
   let tempBypassEnabled = false;
-  let strictness: Strictness | undefined;
 
   try {
     const settings = await loadSettings();
     tempBypassEnabled = settings.allowTempBypass !== false;
-    strictness = settings.strictness ?? Strictness.Medium;
     primaryLabel = providerLabel(settings.provider);
     const result = await evaluate(videoId, tabId, settings, { source: EvaluationSource.Watch });
     decisions = result.decisions;
@@ -648,9 +615,9 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
 
   // Bookkeeping must never prevent the response from being sent.
   try {
-    await recordDecisions(videoId, final, decisions, meta, strictness);
+    await recordBlockedDecision(final);
   } catch (e) {
-    console.warn('Screener: failed to record decision', e);
+    console.warn('Screener: failed to record blocked stat', e);
   }
 
   return {
@@ -708,7 +675,7 @@ async function handleExtensionStatus(): Promise<ExtensionStatusResponse> {
     const settings = await loadSettings();
     const now = Date.now();
     const active = findActiveSchedules(settings.schedules, now);
-    const stats = await loadStats();
+    const blockedStats = await loadBlockedSummary();
     return {
       type: MessageType.ExtensionStatusResult,
       schedules: active.map(({ schedule, windowEndTs }) => ({
@@ -716,13 +683,13 @@ async function handleExtensionStatus(): Promise<ExtensionStatusResponse> {
         name: schedule.name,
         windowEndTs,
       })),
-      stats,
+      blockedStats,
     };
   } catch {
     return {
       type: MessageType.ExtensionStatusResult,
       schedules: [],
-      stats: { date: '', checked: 0, blocked: 0, allowed: 0, cached: 0, errors: 0 },
+      blockedStats: { today: 0, week: 0, month: 0, allTime: 0 },
     };
   }
 }

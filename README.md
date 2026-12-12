@@ -62,7 +62,11 @@ The result shows verdict, source, and latency — plus the calibrated probabilit
 
 ### Decision log
 
-Every schedule's decision is recorded (last 1000 entries) with timestamp, video id, title, schedule name, strictness level, verdict, source (`keyword`/`ai`/`cache`/`error`/`empty`/`bypass`/`dormant`), and details — the matched keyword, the error text, or the calibrated match percentages (for example, `80% match on block criteria. 24% match on allow criteria.`) for AI and cache verdicts. Close-call blocks are tagged. A stacked check writes one row per schedule, including cache hits and bypassed schedules, while the stats grid still counts each video once. Clear it from Options.
+Every schedule's decision is recorded (last 1000 entries) with timestamp, video id, title, schedule name, strictness level, verdict, source (`keyword`/`ai`/`cache`/`error`/`empty`/`bypass`/`dormant`), and details — the matched keyword, the error text, or the calibrated match percentages (for example, `80% match on block criteria. 24% match on allow criteria.`) for AI and cache verdicts. Close-call blocks are tagged. A stacked check writes one row per schedule, including cache hits and bypassed schedules, while the blocked stats count each video once. Clear it from Options.
+
+### Blocked stats
+
+The popup shows **Videos Blocked Today**. Options shows blocked today, this week (from Monday), this month, and all time. Counts include watch-page blocks, including cache, keyword, AI, and close-call blocks. Daily counts are retained locally, so today's count resets at local midnight while older days remain for the week, month, and all-time totals. Search-result and Shorts blocks are not counted yet; that work resumes with the search-feed UI.
 
 ### Import / Export
 
@@ -84,6 +88,8 @@ Export downloads your settings as JSON (API key excluded by design). Import repl
 - [ ] Bad/missing API key: error overlay with Retry/Continue; Continue plays video
 - [ ] SPA navigation: navigate between two videos via YouTube's sidebar without page reload — each gets evaluated
 - [ ] Preview a decision: paste URL, verify verdict matches live evaluation
+- [ ] Blocked stats: popup shows only Videos Blocked Today
+- [ ] Blocked stats: a watch-page block increments today/week/month/all-time
 - [ ] Export/Import round-trip preserves all settings
 - [ ] Host permission granted on first Save for a real provider (check `chrome://extensions` → Screener → Details)
 - [ ] Backup provider: primary fails, backup succeeds → toast appears (once per schedule instance), video not blocked by error overlay
@@ -107,7 +113,7 @@ src/
   schedule.ts     # Weekly window matching (supports midnight spans)
   matcher.ts      # Keyword list matching (title/channel, channel: prefix)
   cache.ts        # 10,000-entry LRU decision cache (storage.session, stores nouls)
-  stats.ts        # Daily counters with lazy midnight rollover
+  stats.ts        # Daily blocked counts + today/week/month/all-time summary
   log.ts          # Decision log (last 1000 schedule decisions)
   youtube.ts      # Video ID parsing, context resolver (Innertube player, watch page JSON)
   mutex.ts        # In-worker serialization helper for storage ops
@@ -126,10 +132,10 @@ src/
   options/
     main.tsx      # React entry point
     App.tsx       # Top-level component, state management
-    components/   # Provider, schedules, test criteria, log, import/export
+    components/   # Provider, schedules, test criteria, log, stats, import/export
   popup/
     main.tsx      # React entry point
-    App.tsx       # Status display and daily counts
+    App.tsx       # Status display and blocked-today count
   public/
     gate.css      # Gate overlay styles (copied verbatim to dist/)
     feed.css      # Search feed pending/blocked styles
@@ -156,7 +162,7 @@ The dual Vite build: `vite.config.ts` emits the ESM service worker, options page
 
 **Nothing happens on YouTube?** Check the service worker console (click "service worker" on the extension card in `chrome://extensions`). Verify a schedule is enabled and the current time falls within it.
 
-**"Checked 0" in popup?** The popup reads local stats. It resets to zero at midnight and starts fresh.
+**"Videos Blocked Today" shows 0?** The popup reads stored local counts. A count appears after a completed watch-page block. Search-feed blocks are not counted yet. Today's count resets at local midnight, while older days remain for the week, month, and all-time totals.
 
 **API calls failing?** The error overlay appears on the video. Check your API key and model name in Options → Provider. Make sure you granted host permission when prompted on the first Save (check `chrome://extensions` → Screener → Details → "Has access to sites"). Use the Mock preset to verify the pipeline without an API key.
 

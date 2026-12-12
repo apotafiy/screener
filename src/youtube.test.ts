@@ -18,6 +18,7 @@ function json(obj: unknown): Response {
 function playerHtml(details: Record<string, unknown> = {}): string {
   const player = {
     videoDetails: {
+      videoId: 'abc',
       title: 'My Game Video',
       author: 'SomeChannel',
       keywords: ['Minecraft', 'Gameplay', 123, '  '],
@@ -32,6 +33,7 @@ function playerHtml(details: Record<string, unknown> = {}): string {
 function playerJson(details: Record<string, unknown> = {}): Response {
   return json({
     videoDetails: {
+      videoId: 'abc',
       title: 'My Game Video',
       author: 'SomeChannel',
       keywords: ['Minecraft', 'Gameplay', 123, '  '],
@@ -46,6 +48,7 @@ describe('parsePlayerResponse', () => {
   it('extracts title, channel, tags, category, and description', () => {
     const data = parsePlayerResponse(playerHtml());
     expect(data).not.toBeNull();
+    expect(data!.videoId).toBe('abc');
     expect(data!.title).toBe('My Game Video');
     expect(data!.channel).toBe('SomeChannel');
     expect(data!.tags).toEqual(['Minecraft', 'Gameplay']);
@@ -111,6 +114,28 @@ describe('fetchMetadataFromPlayer', () => {
     expect(url).toBe('https://www.youtube.com/youtubei/v1/player');
     expect(init?.method).toBe('POST');
     expect(JSON.parse(String(init?.body))).toMatchObject({ videoId: 'abc' });
+  });
+
+  it('ignores a player response for a different video', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => playerJson({ videoId: 'other' })));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await fetchMetadataFromPlayer('abc', origin)).toBeNull();
+      expect(
+        warn.mock.calls.some((c) =>
+          String(c[0]).includes('returned video other for abc'),
+        ),
+      ).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('returns null when the player response has no videoDetails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      json({ playabilityStatus: { status: 'ERROR' } }),
+    ));
+    expect(await fetchMetadataFromPlayer('abc', origin)).toBeNull();
   });
 
   it('caps the description', async () => {
@@ -195,6 +220,116 @@ describe('fetchMetadataFromWatchPage', () => {
     expect(meta!.channel).toBe('SomeChannel');
     expect(meta!.tags).toEqual(['Minecraft', 'Gameplay']);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toBe('https://www.youtube.com/watch?v=abc');
+  });
+
+  it('accepts a watch page without a videoId', async () => {
+    const html = playerHtml({
+      videoDetails: { title: 'T', author: 'C' },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(html, { status: 200 })));
+
+    const meta = await fetchMetadataFromWatchPage('abc');
+    expect(meta?.title).toBe('T');
+    expect(meta?.channel).toBe('C');
+  });
+
+  it('logs a redirected watch page', async () => {
+    const response = {
+      ok: true,
+      status: 200,
+      redirected: true,
+      url: 'https://www.youtube.com/watch?v=abc&redirected=1',
+      text: async () => playerHtml(),
+    } as unknown as Response;
+    vi.stubGlobal('fetch', vi.fn(async () => response));
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const meta = await fetchMetadataFromWatchPage('abc');
+      expect(meta).not.toBeNull();
+      expect(
+        info.mock.calls.some((c) => String(c[0]).includes(response.url)),
+      ).toBe(true);
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('logs status, final URL, and redirect state when the page has no player response', async () => {
+    const response = {
+      ok: true,
+      status: 200,
+      redirected: true,
+      url: 'https://consent.youtube.com/m?continue=abc',
+      text: async () => '<html>consent</html>',
+    } as unknown as Response;
+    vi.stubGlobal('fetch', vi.fn(async () => response));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      expect(await fetchMetadataFromWatchPage('abc')).toBeNull();
+      const messages = warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(messages).toContain('200');
+      expect(messages).toContain(response.url);
+      expect(messages).toContain('redirected true');
+    } finally {
+      warn.mockRestore();
+      info.mockRestore();
+    }
+  });
+
+  it('logs the final URL and redirect state on an HTTP failure', async () => {
+    const response = {
+      ok: false,
+      status: 403,
+      redirected: true,
+      url: 'https://consent.youtube.com/m?continue=abc',
+    } as unknown as Response;
+    vi.stubGlobal('fetch', vi.fn(async () => response));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await fetchMetadataFromWatchPage('abc')).toBeNull();
+      const messages = warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(messages).toContain('403');
+      expect(messages).toContain(response.url);
+      expect(messages).toContain('redirected true');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('sends cookies with the watch page request', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(playerHtml(), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchMetadataFromWatchPage('abc');
+    expect(fetchMock.mock.calls[0]![1]?.credentials).toBe('include');
+  });
+
+  it('ignores a watch page for a different video', async () => {
+    const html = playerHtml({
+      videoDetails: {
+        videoId: 'other',
+        title: 'My Game Video',
+        author: 'SomeChannel',
+        keywords: ['Minecraft'],
+        shortDescription: 'Playing Minecraft today',
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(html, { status: 200 })));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await fetchMetadataFromWatchPage('abc')).toBeNull();
+      expect(
+        warn.mock.calls.some((c) =>
+          String(c[0]).includes('returned video other for abc'),
+        ),
+      ).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('returns null when the watch page fails', async () => {

@@ -61,6 +61,7 @@ export function parseVideoId(url: string): string | null {
 }
 
 export interface WatchPageData {
+  videoId?: string;
   title?: string;
   channel?: string;
   tags?: string[];
@@ -102,6 +103,7 @@ function extractJsonObject(html: string, marker: string): string | null {
 
 interface RawPlayerData {
   videoDetails?: {
+    videoId?: unknown;
     title?: unknown;
     author?: unknown;
     keywords?: unknown;
@@ -140,6 +142,7 @@ function parseVideoDetails(data: RawPlayerData, source: MetadataSource): WatchPa
 
   // Debug aid: surface shape surprises instead of silently dropping fields.
   warnTypeMismatch('videoDetails', data.videoDetails, 'object', source);
+  warnTypeMismatch('videoDetails.videoId', video.videoId, 'string', source);
   warnTypeMismatch('videoDetails.title', video.title, 'string', source);
   warnTypeMismatch('videoDetails.author', video.author, 'string', source);
   warnTypeMismatch('videoDetails.shortDescription', video.shortDescription, 'string', source);
@@ -155,6 +158,7 @@ function parseVideoDetails(data: RawPlayerData, source: MetadataSource): WatchPa
     : [];
 
   return {
+    videoId: typeof video.videoId === 'string' ? video.videoId : undefined,
     title: typeof video.title === 'string' ? video.title.trim() : undefined,
     channel: typeof video.author === 'string' ? video.author.trim() : undefined,
     tags: tags.length ? tags : undefined,
@@ -211,14 +215,33 @@ async function fetchWatchPage(videoId: string): Promise<WatchPageData | null> {
   try {
     const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
       signal: ctrl.signal,
+      // This runs in the service worker, so the request is cross-origin from
+      // the extension and would otherwise omit YouTube cookies. Include them
+      // so the page matches the user's session instead of an anonymous one.
+      credentials: 'include',
     });
     if (!res.ok) {
-      console.warn(`Screener: watch page fetch failed (${res.status})`);
+      console.warn(
+        `Screener: watch page fetch failed (${res.status}) for ${res.url || 'unknown'} ` +
+          `(redirected ${res.redirected})`,
+      );
       return null;
+    }
+    if (res.redirected) {
+      console.info(`Screener: watch page for ${videoId} redirected to ${res.url}`);
     }
     const data = parsePlayerResponse(await res.text());
     if (!data) {
-      console.warn(`Screener: watch page for ${videoId} had no player response`);
+      console.warn(
+        `Screener: watch page for ${videoId} had no player response ` +
+          `(status ${res.status}, url ${res.url || 'unknown'}, redirected ${res.redirected})`,
+      );
+      return null;
+    }
+    if (data.videoId && data.videoId !== videoId) {
+      console.warn(
+        `Screener: watch page returned video ${data.videoId} for ${videoId}; ignoring`,
+      );
       return null;
     }
     logMissingMetadata(data, videoId, MetadataSource.WatchPage);
@@ -262,6 +285,14 @@ async function fetchInnertubePlayer(
       (await res.json()) as RawPlayerData,
       MetadataSource.Player,
     );
+    // YouTube can occasionally return another video's player response. Treat
+    // that as a failed fetch so the caller can fall back.
+    if (data.videoId && data.videoId !== videoId) {
+      console.warn(
+        `Screener: player endpoint returned video ${data.videoId} for ${videoId}; ignoring`,
+      );
+      return null;
+    }
     logMissingMetadata(data, videoId, MetadataSource.Player);
     return data;
   } catch (e) {

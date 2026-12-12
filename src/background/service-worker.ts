@@ -306,13 +306,9 @@ async function evaluate(
   const decisions: Judgement[] = [];
 
   let metadata: VideoMetadata | null = null;
-  let cacheMeta: VideoMetadata | null = null;
   let metadataSource: 'player' | 'watch' | 'DOM' | 'none' = 'none';
   /** Snapshots the current evaluation state. */
-  const buildResult = (): Evaluation => ({
-    decisions,
-    metadata: metadata ?? cacheMeta,
-  });
+  const buildResult = (): Evaluation => ({ decisions, metadata });
 
   // The metadata path is shared by live checks and feed screening. Feed
   // surfaces disable the open-tab scrape because the tab is a feed, not a
@@ -390,10 +386,6 @@ async function evaluate(
         cacheHit.viaFallback,
       );
       decisions.push(judgement);
-      if (cacheHit.entry.title) {
-        cacheMeta = { title: cacheHit.entry.title, channel: '' };
-        logSubject = videoLabel(videoId, cacheHit.entry.title);
-      }
       log(`schedule "${schedule.name}" -> ${judgement.verdict} (cache)`);
       return judgement;
     };
@@ -490,13 +482,7 @@ async function evaluate(
     }
 
     const cacheHash = decision.judgement.viaFallback && fallbackHash ? fallbackHash : primaryHash;
-    await cachePut(
-      videoId,
-      cacheHash,
-      decision.nouls,
-      metadata.title,
-      !metadata.description,
-    );
+    await cachePut(videoId, cacheHash, decision.nouls, !metadata.description);
     decisions.push({
       ...decision.judgement,
       nouls: decision.nouls,

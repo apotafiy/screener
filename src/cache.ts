@@ -9,7 +9,35 @@ import { withLock } from './mutex';
  * write (cachePut) promotes the touched entry to the end.
  */
 const CACHE_KEY = 'verdictCache';
+const CACHE_VERSION = 1;
+/** Sentinel for a question that was not asked, since probabilities are 0..1. */
+const NO_PROBABILITY = -1;
 export const MAX_ENTRIES = 15000;
+
+/**
+ * Rows are tuples, not objects, because repeated JSON keys dominate the stored
+ * size. Positional fields avoid repeating "videoId", "criteriaHash", "nouls",
+ * and so on for every entry.
+ *
+ * Row shape: [videoId, hashIndex, block, allow, rich?].
+ * The full criteria hash lives once in CacheStore.hashes; each row stores only
+ * its small index. `rich` is optional and only stored when the decision had a
+ * description, keeping the common thin feed entry smaller.
+ */
+type CompactEntry = [
+  videoId: string,
+  hashIndex: number,
+  block: number,
+  allow: number,
+  rich?: 1,
+];
+
+interface CacheStore {
+  version: typeof CACHE_VERSION;
+  /** Unique criteria hashes; each row references one by index. */
+  hashes: string[];
+  entries: CompactEntry[];
+}
 
 /**
  * A stable hash over the parts of a schedule that affect the verdict.
@@ -69,15 +97,75 @@ export function evictToCap(entries: CacheEntry[], max: number): void {
   while (entries.length > max) entries.shift();
 }
 
+function isCacheStore(value: unknown): value is CacheStore {
+  if (!value || typeof value !== 'object') return false;
+  const store = value as Partial<CacheStore>;
+  return store.version === CACHE_VERSION
+    && Array.isArray(store.hashes)
+    && Array.isArray(store.entries);
+}
+
+/** Packs entries into the compact session-storage shape. */
+function encodeStore(entries: CacheEntry[]): CacheStore {
+  const hashes: string[] = [];
+  const hashIndexes = new Map<string, number>();
+  const compact: CompactEntry[] = [];
+
+  for (const entry of entries) {
+    let hashIndex = hashIndexes.get(entry.criteriaHash);
+    if (hashIndex === undefined) {
+      hashIndex = hashes.length;
+      hashes.push(entry.criteriaHash);
+      hashIndexes.set(entry.criteriaHash, hashIndex);
+    }
+
+    const row: CompactEntry = [
+      entry.videoId,
+      hashIndex,
+      entry.nouls.matchesBlock ?? NO_PROBABILITY,
+      entry.nouls.matchesAllow ?? NO_PROBABILITY,
+    ];
+    if (entry.thinMetadata === false) row.push(1);
+    compact.push(row);
+  }
+
+  return { version: CACHE_VERSION, hashes, entries: compact };
+}
+
+/** Unpacks the compact shape. Legacy object arrays are still accepted. */
+function decodeStore(value: unknown): CacheEntry[] {
+  if (Array.isArray(value)) return value as CacheEntry[];
+  if (!isCacheStore(value)) return [];
+
+  const entries: CacheEntry[] = [];
+  for (const row of value.entries) {
+    if (!Array.isArray(row) || row.length < 4) continue;
+    const [videoId, hashIndex, block, allow, rich] = row;
+    if (
+      typeof videoId !== 'string'
+      || typeof hashIndex !== 'number'
+      || typeof block !== 'number'
+      || typeof allow !== 'number'
+    ) continue;
+
+    const criteriaHash = value.hashes[hashIndex];
+    if (!criteriaHash) continue;
+
+    const nouls: NoulDecision = {};
+    if (block !== NO_PROBABILITY) nouls.matchesBlock = block;
+    if (allow !== NO_PROBABILITY) nouls.matchesAllow = allow;
+    entries.push({ videoId, criteriaHash, nouls, thinMetadata: rich !== 1 });
+  }
+  return entries;
+}
+
 async function load(): Promise<CacheEntry[]> {
   const raw = await chrome.storage.session.get(CACHE_KEY);
-  const arr = raw[CACHE_KEY];
-  if (!Array.isArray(arr)) return [];
-  return arr as CacheEntry[];
+  return decodeStore(raw[CACHE_KEY]);
 }
 
 async function persist(entries: CacheEntry[]): Promise<void> {
-  await chrome.storage.session.set({ [CACHE_KEY]: entries });
+  await chrome.storage.session.set({ [CACHE_KEY]: encodeStore(entries) });
 }
 
 export async function cacheGet(videoId: string, hash: string): Promise<CacheEntry | null> {
@@ -103,20 +191,26 @@ export async function findCached(
   primaryHash: string,
   fallbackHash?: string,
 ): Promise<CacheHit | null> {
-  const primary = await cacheGet(videoId, primaryHash);
-  if (primary) return { entry: primary, viaFallback: false };
-  if (fallbackHash && fallbackHash !== primaryHash) {
-    const fallback = await cacheGet(videoId, fallbackHash);
-    if (fallback) return { entry: fallback, viaFallback: true };
-  }
-  return null;
+  return withLock(async () => {
+    const entries = await load();
+    let entry = touchLru(entries, videoId, primaryHash);
+    let viaFallback = false;
+
+    if (!entry && fallbackHash && fallbackHash !== primaryHash) {
+      entry = touchLru(entries, videoId, fallbackHash);
+      viaFallback = entry !== null;
+    }
+
+    if (!entry) return null;
+    await persist(entries);
+    return { entry, viaFallback };
+  });
 }
 
 export async function cachePut(
   videoId: string,
   hash: string,
   nouls: NoulDecision,
-  title?: string,
   thinMetadata = true,
 ): Promise<void> {
   await withLock(async () => {
@@ -136,7 +230,7 @@ export async function cachePut(
       entries.splice(idx, 1);
     }
 
-    entries.push({ videoId, criteriaHash: hash, nouls, title, thinMetadata });
+    entries.push({ videoId, criteriaHash: hash, nouls, thinMetadata });
     evictToCap(entries, MAX_ENTRIES);
     await persist(entries);
   });

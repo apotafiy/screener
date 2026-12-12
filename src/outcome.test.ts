@@ -111,7 +111,6 @@ describe('judgementFromCache', () => {
     videoId: 'v1',
     criteriaHash: 'h1',
     nouls: { matchesBlock: 0.9 },
-    title: 'Title',
   };
 
   it('projects a cache hit into a decision', () => {

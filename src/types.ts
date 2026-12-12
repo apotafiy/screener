@@ -145,7 +145,6 @@ export interface CacheEntry {
   videoId: string;
   criteriaHash: string;
   nouls: NoulDecision;
-  title?: string;
   /**
    * True when the decision was made without a description. Missing values are
    * treated as thin so older session entries remain safe to defer.

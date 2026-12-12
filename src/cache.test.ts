@@ -110,18 +110,6 @@ describe('cacheGet/cachePut', () => {
     expect(got?.nouls).toEqual({ matchesBlock: 0.01, matchesAllow: 0.99 });
   });
 
-  it('round-trips title through cache', async () => {
-    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, 'Test Video Title');
-    const got = await cacheGet('vid1', 'hash1');
-    expect(got?.title).toBe('Test Video Title');
-  });
-
-  it('stores without title when omitted', async () => {
-    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 });
-    const got = await cacheGet('vid1', 'hash1');
-    expect(got?.title).toBeUndefined();
-  });
-
   it('defaults thinMetadata to true', async () => {
     await cachePut('vid1', 'hash1', { matchesBlock: 0.98 });
     const got = await cacheGet('vid1', 'hash1');
@@ -129,46 +117,70 @@ describe('cacheGet/cachePut', () => {
   });
 
   it('round-trips thinMetadata', async () => {
-    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, 'Title', true);
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, true);
     const got = await cacheGet('vid1', 'hash1');
     expect(got?.thinMetadata).toBe(true);
   });
 
+  it('stores rich entries with the optional rich flag', async () => {
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, false);
+    const stored = store.get('verdictCache') as { entries: unknown[][] };
+    expect(stored.entries[0]).toHaveLength(5);
+    expect(stored.entries[0]?.[4]).toBe(1);
+  });
+
+  it('stores thin entries without the optional rich flag', async () => {
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, true);
+    const stored = store.get('verdictCache') as { entries: unknown[][] };
+    expect(stored.entries[0]).toHaveLength(4);
+  });
+
+  it('stores compact rows with a hash dictionary and no title', async () => {
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, true);
+    const stored = store.get('verdictCache');
+    expect(stored).toEqual({
+      version: 1,
+      hashes: ['hash1'],
+      entries: [['vid1', 0, 0.98, -1]],
+    });
+    expect(JSON.stringify(stored)).not.toContain('title');
+  });
+
   it('replaces a thin entry with a rich one', async () => {
-    await cachePut('vid1', 'hash1', { matchesBlock: 0.9 }, 'Title', true);
-    await cachePut('vid1', 'hash1', { matchesBlock: 0.1 }, 'Title', false);
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.9 }, true);
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.1 }, false);
     const got = await cacheGet('vid1', 'hash1');
     expect(got?.thinMetadata).toBe(false);
     expect(got?.nouls).toEqual({ matchesBlock: 0.1 });
   });
 
   it('keeps and promotes a rich entry when a thin write arrives', async () => {
-    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, 'Title', false);
-    await cachePut('vid2', 'hash2', { matchesBlock: 0.5 }, 'Other', false);
-    await cachePut('vid1', 'hash1', { matchesBlock: 0.01 }, 'Title', true);
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 }, false);
+    await cachePut('vid2', 'hash2', { matchesBlock: 0.5 }, false);
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.01 }, true);
 
     const got = await cacheGet('vid1', 'hash1');
     expect(got?.thinMetadata).toBe(false);
     expect(got?.nouls).toEqual({ matchesBlock: 0.98 });
 
-    const entries = store.get('verdictCache') as CacheEntry[];
-    expect(entries.map((e) => e.videoId)).toEqual(['vid2', 'vid1']);
+    const stored = store.get('verdictCache') as { entries: unknown[][] };
+    expect(stored.entries.map((e) => e[0])).toEqual(['vid2', 'vid1']);
   });
 });
 
 describe('findCached', () => {
   it('returns the primary hit first', async () => {
-    await cachePut('vid1', 'primary', { matchesBlock: 0.2 }, 'Primary title');
+    await cachePut('vid1', 'primary', { matchesBlock: 0.2 });
     const hit = await findCached('vid1', 'primary', 'fallback');
     expect(hit?.viaFallback).toBe(false);
-    expect(hit?.entry.title).toBe('Primary title');
+    expect(hit?.entry.criteriaHash).toBe('primary');
   });
 
   it('falls back when the primary slot misses', async () => {
-    await cachePut('vid1', 'fallback', { matchesBlock: 0.2 }, 'Fallback title');
+    await cachePut('vid1', 'fallback', { matchesBlock: 0.2 });
     const hit = await findCached('vid1', 'primary', 'fallback');
     expect(hit?.viaFallback).toBe(true);
-    expect(hit?.entry.title).toBe('Fallback title');
+    expect(hit?.entry.criteriaHash).toBe('fallback');
   });
 
   it('returns null when both slots miss', async () => {

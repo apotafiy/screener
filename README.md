@@ -151,6 +151,23 @@ npm run build       # both Vite configs → dist/
 
 The dual Vite build: `vite.config.ts` emits the ESM service worker, options page, and popup. `vite.content.config.ts` emits the content script as IIFE.
 
+## UI Iteration Harness
+
+For layout and interaction work on the options page, a dev-only harness serves the real React app on Vite with a fake for the `chrome.*` calls, then drives it in headless Chromium with Playwright:
+
+```bash
+npx playwright install chromium   # once per machine
+npm run ui -- help                # commands: open, goto, click, fill, scroll, shot, eval, seed, close
+npm run ui -- seed                # sample settings, API key, decision log
+npm run ui -- click '#advanced-toggle'
+npm run ui -- shot /tmp/options.png
+npm run ui -- close
+```
+
+The browser stays open between commands, so open panels, scroll position, and form values persist. Edit a `.tsx`/`.css` file and the next `shot` shows the reloaded page (edits trigger a full page reload, so transient React state resets). Add `--headed` to any command to watch. Default screenshots go under `/tmp/opencode/ui-<checkout-hash>/shots/`.
+
+The stub covers only `chrome.storage.local` (get/set/remove), `chrome.permissions.request`, and `chrome.runtime.sendMessage` (canned Preview result). Manifest/CSP, the service worker, and the content-script overlay are not exercised — load `dist/` for those. Details, fixtures, and gotchas are in `HANDOFF-ui-harness.md`.
+
 ## Browser Support
 
 - **Chrome** 102+

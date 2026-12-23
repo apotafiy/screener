@@ -9,7 +9,9 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "build": "tsc --noEmit && vite build && vite build -c vite.content.config.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev:ui": "vite --config vite.dev.config.ts",
+    "ui": "node scripts/ui.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -23,6 +25,7 @@
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^5.2.0",
+    "playwright": "^1.66.0",
     "typescript": "^5.5.4",
     "typescript-eslint": "^8.71.0",
     "vite": "^5.4.0",

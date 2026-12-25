@@ -1,7 +1,17 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { criteriaHash, cachePut, cacheGet, findCached, touchLru, evictToCap } from './cache';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import type { CacheEntry, Schedule } from './types';
 import { ProviderKind, PresetId } from './types';
+
+type CacheModule = typeof import('./cache');
+let criteriaHash!: CacheModule['criteriaHash'];
+let cachePut!: CacheModule['cachePut'];
+let cacheGet!: CacheModule['cacheGet'];
+let cacheByteBudget!: CacheModule['cacheByteBudget'];
+let findCached!: CacheModule['findCached'];
+let touchLru!: CacheModule['touchLru'];
+let evictToCap!: CacheModule['evictToCap'];
+let trimToBudget!: CacheModule['trimToBudget'];
+
 function sched(overrides: Partial<Schedule> = {}): Schedule {
   return {
     id: 's1',
@@ -19,23 +29,66 @@ function sched(overrides: Partial<Schedule> = {}): Schedule {
 }
 
 const store = new Map<string, unknown>();
-beforeEach(() => {
+let quotaBytes = 10 * 1024 * 1024;
+let setCalls = 0;
+let setFailures = 0;
+let setError: Error | null = null;
+let getError: Error | null = null;
+let bytesInUseError: Error | null = null;
+
+beforeEach(async () => {
   store.clear();
+  quotaBytes = 10 * 1024 * 1024;
+  setCalls = 0;
+  setFailures = 0;
+  setError = null;
+  getError = null;
+  bytesInUseError = null;
   vi.stubGlobal('chrome', {
     storage: {
-      session: {
+      local: {
+        get QUOTA_BYTES() {
+          return quotaBytes;
+        },
         async get(key: string) {
+          if (getError) throw getError;
           return { [key]: store.get(key) };
         },
         async set(obj: Record<string, unknown>) {
+          setCalls++;
+          if (setError) throw setError;
+          if (setFailures > 0) {
+            setFailures--;
+            throw new Error('QUOTA_BYTES quota exceeded');
+          }
           for (const [k, v] of Object.entries(obj)) store.set(k, v);
         },
-        async remove(key: string) {
-          store.delete(key);
+        async getBytesInUse(key: string) {
+          if (bytesInUseError) throw bytesInUseError;
+          const value = store.get(key);
+          return value === undefined ? 0 : key.length + JSON.stringify(value).length;
         },
       },
     },
   });
+
+  // The cache keeps a module-level hot layer, so each test needs a fresh copy.
+  vi.resetModules();
+  ({
+    criteriaHash,
+    cachePut,
+    cacheGet,
+    cacheByteBudget,
+    findCached,
+    touchLru,
+    evictToCap,
+    trimToBudget,
+  } = await import('./cache'));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('criteriaHash', () => {
@@ -165,6 +218,99 @@ describe('cacheGet/cachePut', () => {
 
     const stored = store.get('verdictCache') as { entries: unknown[][] };
     expect(stored.entries.map((e) => e[0])).toEqual(['vid2', 'vid1']);
+  });
+
+  it('treats a storage read failure as a cache miss', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    getError = new Error('storage unavailable');
+    expect(await cacheGet('vid1', 'hash1')).toBeNull();
+    expect(await findCached('vid1', 'hash1', 'fallback')).toBeNull();
+  });
+
+  it('still reads when the byte-size check fails', async () => {
+    bytesInUseError = new Error('getBytesInUse unavailable');
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 });
+    expect((await cacheGet('vid1', 'hash1'))?.nouls.matchesBlock).toBe(0.98);
+  });
+
+  it('does not reject on a non-quota write failure', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setError = new Error('storage unavailable');
+    await expect(cachePut('vid1', 'hash1', { matchesBlock: 0.98 })).resolves.toBeUndefined();
+    expect(store.has('verdictCache')).toBe(false);
+    expect(setCalls).toBe(1);
+  });
+
+  it('does not persist LRU promotion on a cache hit', async () => {
+    await cachePut('vid1', 'hash1', { matchesBlock: 0.98 });
+    const callsAfterPut = setCalls;
+    expect(await cacheGet('vid1', 'hash1')).not.toBeNull();
+    expect(await findCached('vid1', 'hash1', 'fallback')).not.toBeNull();
+    expect(setCalls).toBe(callsAfterPut);
+  });
+
+  it('trims the oldest entries and retries after a quota rejection', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (let i = 0; i < 10; i++) {
+      await cachePut(`vid${i}`, 'hash1', { matchesBlock: 0.5 });
+    }
+
+    setFailures = 1;
+    await cachePut('vid10', 'hash1', { matchesBlock: 0.5 });
+
+    const stored = store.get('verdictCache') as { entries: unknown[][] };
+    expect(stored.entries.length).toBeLessThan(11);
+    expect(stored.entries.at(-1)?.[0]).toBe('vid10');
+  });
+
+  it('gives up after bounded quota retries and keeps the previous entries', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (let i = 0; i < 5; i++) {
+      await cachePut(`vid${i}`, 'hash1', { matchesBlock: 0.98 });
+    }
+    const callsAfterSeed = setCalls;
+
+    setFailures = 99;
+    await cachePut('vid5', 'hash1', { matchesBlock: 0.1 });
+
+    // One initial attempt plus MAX_QUOTA_RETRIES (3) retries.
+    expect(setCalls - callsAfterSeed).toBe(4);
+    expect((await cacheGet('vid0', 'hash1'))?.nouls.matchesBlock).toBe(0.98);
+    expect(await cacheGet('vid5', 'hash1')).toBeNull();
+  });
+});
+
+describe('byte budget', () => {
+  const e = (id: string): CacheEntry => ({
+    videoId: id,
+    criteriaHash: 'h',
+    nouls: { matchesBlock: 0.5 },
+    thinMetadata: true,
+  });
+
+  it('uses 80% of the runtime local quota', () => {
+    expect(cacheByteBudget()).toBe(Math.floor(10 * 1024 * 1024 * 0.8));
+    quotaBytes = 20 * 1024 * 1024;
+    expect(cacheByteBudget()).toBe(Math.floor(20 * 1024 * 1024 * 0.8));
+  });
+
+  it('falls back to the Chrome 114 quota when the runtime value is unusable', () => {
+    quotaBytes = 0;
+    expect(cacheByteBudget()).toBe(Math.floor(10 * 1024 * 1024 * 0.8));
+  });
+
+  it('trimToBudget drops oldest entries until the encoded store fits', () => {
+    const entries = Array.from({ length: 20 }, (_, i) => e(`v${i}`));
+    trimToBudget(entries, 160);
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.length).toBeLessThan(20);
+    expect(entries.at(-1)?.videoId).toBe('v19');
+  });
+
+  it('trimToBudget empties the list when nothing fits', () => {
+    const entries = [e('a'), e('b')];
+    trimToBudget(entries, 0);
+    expect(entries).toEqual([]);
   });
 });
 

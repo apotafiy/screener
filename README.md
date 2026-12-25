@@ -7,7 +7,7 @@ Blocks content that doesn't match your acceptance criteria, on a schedule you de
 ## Install
 
 1. `npm install && npm run build`
-2. Open `chrome://extensions` (or `brave://extensions`)
+2. Open `chrome://extensions` (or `brave://extensions`) — requires Chrome/Chromium 114 or newer
 3. Toggle **Developer mode**
 4. **Load unpacked** → select the `dist/` folder
 
@@ -70,6 +70,10 @@ Every watch decision is recorded (last 1000 entries) with timestamp, video id, t
 
 The popup shows **Videos Blocked Today**. Options shows blocked today, this week (from Monday), this month, and all time. Counts include watch-page blocks, including cache, keyword, AI, and close-call blocks. Daily counts are retained locally, so today's count resets at local midnight while older days remain for the week, month, and all-time totals. Search-result and Shorts blocks are not counted yet; that work resumes with the search-feed UI.
 
+### Decision cache
+
+Verdicts are cached locally so re-checking a video does not call the model again. The cache holds up to 15,000 recent entries and persists across browser restarts and extension updates. Editing a schedule's criteria or switching providers invalidates the affected entries, and the cache is discarded if its stored format changes. The cache is capped below the browser's local-storage quota; if a write ever exceeds it, the oldest entries are dropped and the write retried.
+
 ### Import / Export
 
 Export downloads your settings as JSON (API key excluded by design). Import replaces all schedules and provider config after validation and a confirm dialog.
@@ -90,6 +94,7 @@ Export downloads your settings as JSON (API key excluded by design). Import repl
 - [ ] Bad/missing API key: error overlay with Retry/Continue; Continue plays video
 - [ ] SPA navigation: navigate between two videos via YouTube's sidebar without page reload — each gets evaluated
 - [ ] Preview a decision: paste URL, verify verdict matches live evaluation
+- [ ] Decision cache: re-check a video after a browser restart — the log source is `cache` and no provider call is made
 - [ ] Blocked stats: popup shows only Videos Blocked Today
 - [ ] Blocked stats: a watch-page block increments today/week/month/all-time
 - [ ] Export/Import round-trip preserves all settings
@@ -114,7 +119,7 @@ src/
   storage.ts      # chrome.storage wrappers (apiKey kept separate from settings)
   schedule.ts     # Weekly window matching (supports midnight spans)
   matcher.ts      # Keyword list matching (title/channel, channel: prefix)
-  cache.ts        # 10,000-entry LRU decision cache (storage.session, stores nouls)
+  cache.ts        # 15,000-entry persistent decision cache (storage.local, stores nouls)
   stats.ts        # Daily blocked counts + today/week/month/all-time summary
   log.ts          # Decision log (last 1000 schedule decisions)
   youtube.ts      # Video ID parsing, context resolver (Innertube player, watch page JSON)

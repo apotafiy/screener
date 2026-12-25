@@ -9,7 +9,7 @@ import {
   unbypassedSchedules,
 } from '../schedule';
 import { matchList } from '../matcher';
-import { criteriaHash, cacheGet, cachePut, findCached, type CacheHit } from '../cache';
+import { criteriaHash, cacheGet, cachePut, findCached, preloadCache, type CacheHit } from '../cache';
 import { presetById } from '../defaults';
 import { judge } from '../ai/judge';
 import { isCloseCallBlock, verdictFromNouls } from '../ai/decisions';
@@ -22,6 +22,10 @@ import { withLock } from '../mutex';
 
 const FALLBACK_NOTICE_KEY = 'fallbackNotices';
 const BADGE_ALARM = 'badge-tick';
+
+// Warm the persistent verdict cache while the worker handles its first event,
+// so cache hits do not pay for reading and parsing it.
+void preloadCache();
 
 const SCREEN_METADATA_CONCURRENCY = 4;
 const SCREEN_AI_CONCURRENCY = 3;

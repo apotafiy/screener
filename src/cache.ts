@@ -2,17 +2,32 @@ import type { CacheEntry, NoulDecision, ProviderConfig, Schedule } from './types
 import { withLock } from './mutex';
 
 /**
- * LRU decision cache backed by chrome.storage.session.
+ * LRU decision cache backed by chrome.storage.local.
  *
  * Array order encodes recency: oldest entries sit at the front (index 0)
- * and are evicted first when the cap is hit. Every read (cacheGet) or
- * write (cachePut) promotes the touched entry to the end.
+ * and are evicted first when the cap is hit. `preloadCache` loads the store
+ * once per service-worker lifetime; reads then promote in memory, and only
+ * writes persist. A storage failure is treated as a miss so it can never
+ * break a check.
  */
 const CACHE_KEY = 'verdictCache';
 const CACHE_VERSION = 1;
 /** Sentinel for a question that was not asked, since probabilities are 0..1. */
 const NO_PROBABILITY = -1;
 export const MAX_ENTRIES = 15000;
+
+/** storage.local quota on Chrome 114+, which the manifest requires. */
+const DEFAULT_QUOTA_BYTES = 10 * 1024 * 1024;
+/**
+ * The quota also covers settings, API keys, the decision log, stats, and temp
+ * allows, so the cache must leave them room.
+ */
+const CACHE_QUOTA_SHARE = 0.8;
+/** Fraction of the oldest entries dropped per trimming step. */
+const QUOTA_TRIM_FRACTION = 0.25;
+const MAX_QUOTA_RETRIES = 3;
+
+const encoder = new TextEncoder();
 
 /**
  * Rows are tuples, not objects, because repeated JSON keys dominate the stored
@@ -37,6 +52,16 @@ interface CacheStore {
   /** Unique criteria hashes; each row references one by index. */
   hashes: string[];
   entries: CompactEntry[];
+}
+
+/**
+ * Byte budget for the cache. storage.local has a 10 MB quota on Chrome 114+;
+ * use most of it while leaving room for the other keys.
+ */
+export function cacheByteBudget(): number {
+  const quota = chrome.storage.local.QUOTA_BYTES;
+  const total = typeof quota === 'number' && quota > 0 ? quota : DEFAULT_QUOTA_BYTES;
+  return Math.floor(total * CACHE_QUOTA_SHARE);
 }
 
 /**
@@ -105,7 +130,7 @@ function isCacheStore(value: unknown): value is CacheStore {
     && Array.isArray(store.entries);
 }
 
-/** Packs entries into the compact session-storage shape. */
+/** Packs entries into the compact storage shape. */
 function encodeStore(entries: CacheEntry[]): CacheStore {
   const hashes: string[] = [];
   const hashIndexes = new Map<string, number>();
@@ -132,9 +157,8 @@ function encodeStore(entries: CacheEntry[]): CacheStore {
   return { version: CACHE_VERSION, hashes, entries: compact };
 }
 
-/** Unpacks the compact shape. Legacy object arrays are still accepted. */
+/** Unpacks the compact shape. */
 function decodeStore(value: unknown): CacheEntry[] {
-  if (Array.isArray(value)) return value as CacheEntry[];
   if (!isCacheStore(value)) return [];
 
   const entries: CacheEntry[] = [];
@@ -159,21 +183,135 @@ function decodeStore(value: unknown): CacheEntry[] {
   return entries;
 }
 
-async function load(): Promise<CacheEntry[]> {
-  const raw = await chrome.storage.session.get(CACHE_KEY);
-  return decodeStore(raw[CACHE_KEY]);
+/** Uses the same key-plus-value accounting as storage.getBytesInUse. */
+function storeBytesInUse(store: CacheStore): number {
+  return encoder.encode(CACHE_KEY + JSON.stringify(store)).length;
 }
 
-async function persist(entries: CacheEntry[]): Promise<void> {
-  await chrome.storage.session.set({ [CACHE_KEY]: encodeStore(entries) });
+/** Drops the oldest quarter of entries, at least one. */
+function dropOldest(entries: CacheEntry[]): void {
+  entries.splice(0, Math.max(1, Math.ceil(entries.length * QUOTA_TRIM_FRACTION)));
 }
 
+/** Drops the oldest entries until the encoded store fits the byte budget. */
+export function trimToBudget(entries: CacheEntry[], budgetBytes: number): void {
+  while (entries.length > 0 && storeBytesInUse(encodeStore(entries)) > budgetBytes) {
+    dropOldest(entries);
+  }
+}
+
+function isQuotaError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  // Chrome reports "QUOTA_BYTES quota exceeded".
+  return /quota/i.test(message);
+}
+
+/**
+ * Trims `entries` in place to the cap and byte budget, then writes them to
+ * storage. On a quota rejection it drops the oldest entries and retries a
+ * bounded number of times. Throws if the write still cannot succeed.
+ */
+async function writeEntriesToStorage(entries: CacheEntry[]): Promise<void> {
+  evictToCap(entries, MAX_ENTRIES);
+  trimToBudget(entries, cacheByteBudget());
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await chrome.storage.local.set({ [CACHE_KEY]: encodeStore(entries) });
+      return;
+    } catch (err) {
+      if (!isQuotaError(err) || entries.length === 0 || attempt >= MAX_QUOTA_RETRIES) {
+        throw err;
+      }
+      dropOldest(entries);
+      console.warn(
+        `Screener: verdict cache hit the storage quota; trimmed to ${entries.length} entries`,
+      );
+    }
+  }
+}
+
+/**
+ * Reads and decodes the persisted entries, shrinking an over-cap or
+ * over-budget store before returning it.
+ */
+async function readEntriesFromStorage(): Promise<CacheEntry[]> {
+  const raw = await chrome.storage.local.get(CACHE_KEY);
+  const entries = decodeStore(raw[CACHE_KEY]);
+
+  let bytesInUse: number;
+  try {
+    bytesInUse = await chrome.storage.local.getBytesInUse(CACHE_KEY);
+  } catch {
+    // Fall back to the encoded size so an oversized store is still trimmed.
+    bytesInUse = storeBytesInUse(encodeStore(entries));
+  }
+
+  if (bytesInUse <= cacheByteBudget() && entries.length <= MAX_ENTRIES) return entries;
+
+  // Trim a copy so a failed write cannot make memory smaller than storage.
+  try {
+    const trimmed = entries.slice();
+    await writeEntriesToStorage(trimmed);
+    return trimmed;
+  } catch (err) {
+    console.warn('Screener: could not shrink the oversized verdict cache', err);
+    return entries;
+  }
+}
+
+let memory: CacheEntry[] | null = null;
+let loadPromise: Promise<CacheEntry[]> | null = null;
+
+/**
+ * Returns the hot entries, sharing one storage read between a concurrent
+ * preload and any cache operation that arrives before it finishes.
+ */
+async function loadEntries(): Promise<CacheEntry[]> {
+  if (memory) return memory;
+  if (!loadPromise) {
+    loadPromise = readEntriesFromStorage().then(
+      (entries) => {
+        memory = entries;
+        loadPromise = null;
+        return entries;
+      },
+      (err) => {
+        loadPromise = null;
+        throw err;
+      },
+    );
+  }
+  return loadPromise;
+}
+
+/**
+ * Loads the cache once per service-worker lifetime so cache hits do not
+ * re-read and re-parse the persisted store. Safe to call repeatedly.
+ */
+export async function preloadCache(): Promise<void> {
+  try {
+    await loadEntries();
+  } catch (err) {
+    console.warn('Screener: could not load the verdict cache', err);
+  }
+}
+
+/** Reads entries without letting a storage failure escape. */
+async function getEntriesOrNull(): Promise<CacheEntry[] | null> {
+  try {
+    return await loadEntries();
+  } catch (err) {
+    console.warn('Screener: could not read the verdict cache', err);
+    return null;
+  }
+}
+
+/** Returns a cached entry and promotes it in memory; null on miss or failure. */
 export async function cacheGet(videoId: string, hash: string): Promise<CacheEntry | null> {
   return withLock(async () => {
-    const entries = await load();
-    const entry = touchLru(entries, videoId, hash);
-    if (entry) await persist(entries);
-    return entry;
+    const entries = await getEntriesOrNull();
+    return entries ? touchLru(entries, videoId, hash) : null;
   });
 }
 
@@ -192,7 +330,9 @@ export async function findCached(
   fallbackHash?: string,
 ): Promise<CacheHit | null> {
   return withLock(async () => {
-    const entries = await load();
+    const entries = await getEntriesOrNull();
+    if (!entries) return null;
+
     let entry = touchLru(entries, videoId, primaryHash);
     let viaFallback = false;
 
@@ -201,12 +341,36 @@ export async function findCached(
       viaFallback = entry !== null;
     }
 
-    if (!entry) return null;
-    await persist(entries);
-    return { entry, viaFallback };
+    return entry ? { entry, viaFallback } : null;
   });
 }
 
+/** Returns a copy of `entries` with the verdict stored at the LRU end. */
+function withPutEntry(
+  entries: CacheEntry[],
+  videoId: string,
+  hash: string,
+  nouls: NoulDecision,
+  thinMetadata: boolean,
+): CacheEntry[] {
+  const next = entries.slice();
+  const idx = findIndex(next, videoId, hash);
+  if (idx !== -1) {
+    const existing = next[idx]!;
+    // Do not let a thin decision replace a richer one. This can happen when
+    // concurrent feed and watch checks race on the same cache key.
+    if (existing.thinMetadata === false && thinMetadata) {
+      next.splice(idx, 1);
+      next.push(existing);
+      return next;
+    }
+    next.splice(idx, 1);
+  }
+  next.push({ videoId, criteriaHash: hash, nouls, thinMetadata });
+  return next;
+}
+
+/** Stores a verdict. Best effort: storage failures are logged, not thrown. */
 export async function cachePut(
   videoId: string,
   hash: string,
@@ -214,24 +378,13 @@ export async function cachePut(
   thinMetadata = true,
 ): Promise<void> {
   await withLock(async () => {
-    const entries = await load();
-    const idx = findIndex(entries, videoId, hash);
-    if (idx !== -1) {
-      const existing = entries[idx]!;
-      // Do not let a thin decision replace a richer one. This can happen when
-      // concurrent feed and watch checks race on the same cache key.
-      if (existing.thinMetadata === false && thinMetadata) {
-        entries.splice(idx, 1);
-        entries.push(existing);
-        await persist(entries);
-        return;
-      }
-      // Remove the old entry; the new one is pushed at the LRU end.
-      entries.splice(idx, 1);
+    try {
+      const entries = await loadEntries();
+      const next = withPutEntry(entries, videoId, hash, nouls, thinMetadata);
+      await writeEntriesToStorage(next);
+      memory = next;
+    } catch (err) {
+      console.warn('Screener: could not write the verdict cache', err);
     }
-
-    entries.push({ videoId, criteriaHash: hash, nouls, thinMetadata });
-    evictToCap(entries, MAX_ENTRIES);
-    await persist(entries);
   });
 }

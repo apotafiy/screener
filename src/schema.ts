@@ -1,5 +1,5 @@
-import type { PresetId, ProviderConfig, ProviderKind, Schedule, Settings } from './types';
-import { Strictness } from './types';
+import type { ProviderConfig, Schedule, Settings } from './types';
+import { PresetId, ProviderKind, Strictness } from './types';
 import { PRESETS, sameProvider } from './defaults';
 import { normalizeKeywords } from './matcher';
 
@@ -8,7 +8,7 @@ export interface ValidationError {
   message: string;
 }
 
-const VALID_KINDS: ProviderKind[] = ['jev', 'mock'];
+const VALID_KINDS: ProviderKind[] = [ProviderKind.Jev, ProviderKind.Mock];
 const VALID_PRESETS: PresetId[] = PRESETS.map((p) => p.id);
 const VALID_STRICTNESS: Strictness[] = [Strictness.Low, Strictness.Medium, Strictness.High];
 

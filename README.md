@@ -19,6 +19,8 @@ Open **Options** (right-click the extension icon):
 2. Enter your **API key** and select a **Model**.
 3. Click **Save**. The first save for a real provider asks for host permission — allow it, or the extension won't be able to reach the API.
 
+Schedules require an API key for every configured real provider (primary and backup). While a required key is missing, unchecked schedules cannot be enabled, and saving is blocked if any schedule is enabled; disable all schedules to save without keys. Mock needs no key. **Preview a decision** unlocks after the required keys are saved, because it uses the saved provider configuration.
+
 ### Decision-model provider
 
 Screener uses **decision models** exclusively — models that return a typed allow/block decision with calibrated probabilities instead of prose. The default provider is **Jev**, TypeSafe's "System One" decision model (served here via OpenRouter). Decision models are fast, cheap (input tokens only), and structurally can't be mis-parsed.

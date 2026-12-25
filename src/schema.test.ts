@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { validateSettings, normalizeKeywordLists } from './schema';
 import { defaultSettings } from './defaults';
 import type { Settings } from './types';
-import { Strictness } from './types';
+import { PresetId, ProviderKind, Strictness } from './types';
 
 describe('validateSettings', () => {
   it('accepts default settings', () => {
@@ -35,7 +35,7 @@ describe('validateSettings', () => {
 
   it('rejects a provider kind that differs from its preset', () => {
     const s = defaultSettings();
-    s.provider = { ...s.provider, kind: 'mock', presetId: 'openrouter-jev' };
+    s.provider = { ...s.provider, kind: ProviderKind.Mock, presetId: PresetId.OpenRouterJev };
     expect(validateSettings(s).errors.some((e) => e.path === 'provider.kind')).toBe(true);
   });
 
@@ -118,15 +118,15 @@ describe('validateSettings', () => {
   it('accepts optional fallbackProvider', () => {
     const s = defaultSettings();
     s.fallbackProvider = {
-      kind: 'jev',
-      presetId: 'typesafe',
+      kind: ProviderKind.Jev,
+      presetId: PresetId.TypeSafe,
       baseUrl: 'https://api.typesafe.ai/v1/systemone',
       model: 'jev-latest',
       timeoutMs: 5000,
     };
     const { errors, settings } = validateSettings(s);
     expect(errors).toEqual([]);
-    expect(settings?.fallbackProvider?.presetId).toBe('typesafe');
+    expect(settings?.fallbackProvider?.presetId).toBe(PresetId.TypeSafe);
   });
 
   it('rejects invalid fallbackProvider timeout', () => {
@@ -159,10 +159,10 @@ describe('validateSettings', () => {
 
   it('accepts a jev provider kind and preset ids', () => {
     const s = defaultSettings();
-    s.provider = { ...s.provider, kind: 'jev', presetId: 'openrouter-jev', baseUrl: 'https://openrouter.ai/api/alpha/decisions', model: 'typesafe/jev-1.13' };
+    s.provider = { ...s.provider, kind: ProviderKind.Jev, presetId: PresetId.OpenRouterJev, baseUrl: 'https://openrouter.ai/api/alpha/decisions', model: 'typesafe/jev-1.13' };
     expect(validateSettings(s).errors).toEqual([]);
 
-    s.provider = { ...s.provider, presetId: 'typesafe', baseUrl: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest' };
+    s.provider = { ...s.provider, presetId: PresetId.TypeSafe, baseUrl: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest' };
     expect(validateSettings(s).errors).toEqual([]);
   });
 

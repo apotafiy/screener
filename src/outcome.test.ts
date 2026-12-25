@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CacheEntry, Judgement, Schedule } from './types';
-import { Strictness, VerdictSource } from './types';
+import { Strictness, Verdict, VerdictSource } from './types';
 import {
   fallbackDecisions,
   finalizeJudgement,
@@ -9,7 +9,7 @@ import {
 } from './outcome';
 
 function j(overrides: Partial<Judgement>): Judgement {
-  return { verdict: 'allow', source: VerdictSource.Ai, ...overrides };
+  return { verdict: Verdict.Allow, source: VerdictSource.Ai, ...overrides };
 }
 
 const schedule: Schedule = {
@@ -31,8 +31,8 @@ describe('selectOutcome', () => {
   });
 
   it('returns the first block', () => {
-    const a = j({ verdict: 'allow', source: VerdictSource.Cache });
-    const b = j({ verdict: 'block', source: VerdictSource.Ai });
+    const a = j({ verdict: Verdict.Allow, source: VerdictSource.Cache });
+    const b = j({ verdict: Verdict.Block, source: VerdictSource.Ai });
     expect(selectOutcome([a, b])).toBe(b);
   });
 
@@ -70,14 +70,14 @@ describe('selectOutcome', () => {
 describe('finalizeJudgement', () => {
   it('returns dormant for an empty check', () => {
     expect(finalizeJudgement([])).toMatchObject({
-      verdict: 'allow',
+      verdict: Verdict.Allow,
       source: VerdictSource.Dormant,
     });
   });
 
   it('passes the warning through to the outcome', () => {
     const outcome = finalizeJudgement(
-      [j({ verdict: 'block', source: VerdictSource.Ai })],
+      [j({ verdict: Verdict.Block, source: VerdictSource.Ai })],
       'backup used',
     );
     expect(outcome.warning).toBe('backup used');
@@ -100,7 +100,7 @@ describe('finalizeJudgement', () => {
 
   it('carries the close-call flag into the outcome', () => {
     const outcome = finalizeJudgement([
-      j({ verdict: 'block', lowConfidence: true }),
+      j({ verdict: Verdict.Block, lowConfidence: true }),
     ]);
     expect(outcome.lowConfidence).toBe(true);
   });
@@ -117,7 +117,7 @@ describe('judgementFromCache', () => {
     expect(
       judgementFromCache(entry, schedule, '2026-10-28', Strictness.Medium, false),
     ).toMatchObject({
-      verdict: 'block',
+      verdict: Verdict.Block,
       source: VerdictSource.Cache,
       scheduleId: 's1',
       scheduleName: 'Test',
@@ -143,7 +143,7 @@ describe('judgementFromCache', () => {
       Strictness.High,
       false,
     );
-    expect(closeCall.verdict).toBe('block');
+    expect(closeCall.verdict).toBe(Verdict.Block);
     expect(closeCall.lowConfidence).toBe(true);
   });
 
@@ -155,7 +155,7 @@ describe('judgementFromCache', () => {
       Strictness.Medium,
       false,
     );
-    expect(allow.verdict).toBe('allow');
+    expect(allow.verdict).toBe(Verdict.Allow);
   });
 });
 

@@ -1,25 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { presetById, PRESETS, defaultProvider, exampleSchedule, defaultSettings } from './defaults';
-import type { PresetId } from './types';
-import { Strictness } from './types';
+import { PresetId, ProviderKind, Strictness } from './types';
 
 describe('presetById', () => {
   it('returns the correct preset', () => {
-    expect(presetById('openrouter-jev').label).toBe('OpenRouter (Jev decision model)');
-    expect(presetById('typesafe').kind).toBe('jev');
-    expect(presetById('mock').kind).toBe('mock');
-    expect(presetById('mock').needsKey).toBe(false);
+    expect(presetById(PresetId.OpenRouterJev).label).toBe('OpenRouter (Jev decision model)');
+    expect(presetById(PresetId.TypeSafe).kind).toBe(ProviderKind.Jev);
+    expect(presetById(PresetId.Mock).kind).toBe(ProviderKind.Mock);
+    expect(presetById(PresetId.Mock).needsKey).toBe(false);
   });
 
   it('exposes Jev decision-model presets', () => {
-    const or = presetById('openrouter-jev');
-    expect(or.kind).toBe('jev');
+    const or = presetById(PresetId.OpenRouterJev);
+    expect(or.kind).toBe(ProviderKind.Jev);
     expect(or.baseUrl).toBe('https://openrouter.ai/api/alpha/decisions');
     expect(or.model).toBe('typesafe/jev-1.13');
     expect(or.needsKey).toBe(true);
 
-    const ts = presetById('typesafe');
-    expect(ts.kind).toBe('jev');
+    const ts = presetById(PresetId.TypeSafe);
+    expect(ts.kind).toBe(ProviderKind.Jev);
     expect(ts.baseUrl).toBe('https://api.typesafe.ai/v1/systemone');
     expect(ts.model).toBe('jev-latest');
   });
@@ -32,8 +31,8 @@ describe('presetById', () => {
 
 describe('defaultProvider', () => {
   it('returns the OpenRouter Jev config by default', () => {
-    expect(defaultProvider().presetId).toBe('openrouter-jev');
-    expect(defaultProvider().kind).toBe('jev');
+    expect(defaultProvider().presetId).toBe(PresetId.OpenRouterJev);
+    expect(defaultProvider().kind).toBe(ProviderKind.Jev);
     expect(defaultProvider().timeoutMs).toBe(5000);
   });
 });

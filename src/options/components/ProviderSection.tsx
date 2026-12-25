@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import type { ProviderConfig, PresetId } from '../../types';
+import type { ProviderConfig } from '../../types';
+import { PresetId } from '../../types';
 import { PRESETS, DEFAULT_TIMEOUT_MS, sameProvider } from '../../defaults';
 import { Help } from './Help';
+import { ProviderKind } from '../../types';
 
 function configFromPreset(p: typeof PRESETS[number], timeoutMs: number): ProviderConfig {
   return { kind: p.kind, presetId: p.id, baseUrl: p.baseUrl, model: p.model, timeoutMs };
@@ -78,43 +80,44 @@ export function ProviderSection({
 
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-        <label style={{ margin: 0 }}>AI Provider</label>
-        <Help id="provider">
-          Choose which decision-model service checks your videos. Jev returns a
-          fast, typed allow/block decision with calibrated probabilities.
-          &quot;Mock&quot; runs the full pipeline without any API key or cost,
-          useful for testing schedules and criteria.
-        </Help>
+      <div className="form-group">
+        <div className="label-row">
+          <label htmlFor="prov-preset">AI Provider</label>
+          <Help id="provider">
+            Choose which decision-model service checks your videos. Jev returns a
+            fast, typed allow/block decision with calibrated probabilities.
+            &quot;Mock&quot; runs the full pipeline without any API key or cost,
+            useful for testing schedules and criteria.
+          </Help>
+        </div>
+        <select id="prov-preset" value={provider.presetId} onChange={handlePresetChange}>
+          {PRESETS.map((p) => (
+            <option
+              key={p.id}
+              value={p.id}
+              disabled={!!fbCfg && sameProvider(configFromPreset(p, provider.timeoutMs), fbCfg)}
+            >
+              {p.label}
+            </option>
+          ))}
+        </select>
       </div>
-
-      <select id="prov-preset" value={provider.presetId} onChange={handlePresetChange}>
-        {PRESETS.map((p) => (
-          <option
-            key={p.id}
-            value={p.id}
-            disabled={!!fbCfg && sameProvider(configFromPreset(p, provider.timeoutMs), fbCfg)}
-          >
-            {p.label}
-          </option>
-        ))}
-      </select>
 
       <div className="field-row">
         <div>
-          <label>Model</label>
+          <label htmlFor="prov-model">Model</label>
           <input
             type="text"
             id="prov-model"
             value={provider.model}
             placeholder="jev-latest"
-            disabled={provider.kind !== 'jev'}
+            disabled={provider.kind !== ProviderKind.Jev}
             onChange={(e) => setProvider({ ...provider, model: e.target.value })}
           />
         </div>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <label style={{ margin: 0 }}>Timeout (ms)</label>
+          <div className="label-row">
+            <label htmlFor="prov-timeout">Timeout (ms)</label>
             <Help id="timeout">
               How long each model request may run before being aborted. On
               timeout the check is retried twice with short backoff before
@@ -140,39 +143,39 @@ export function ProviderSection({
       </div>
 
       {preset?.needsKey !== false && (
-        <>
-          <label>API Key</label>
-          <div style={{ display: 'flex', gap: '6px' }}>
+        <div className="form-group">
+          <label htmlFor="prov-key">API Key</label>
+          <div className="input-with-button">
             <input
               type={showPrimaryKey ? 'text' : 'password'}
               id="prov-key"
               placeholder="your API key"
               value={apiKey}
-              style={{ flex: 1 }}
               onChange={(e) => setApiKey(e.target.value)}
             />
             <button
               id="prov-key-reveal"
               className="small"
-              style={{ flex: '0', whiteSpace: 'nowrap' }}
               type="button"
               onClick={() => setShowPrimaryKey((v) => !v)}
             >
               {showPrimaryKey ? 'Hide' : 'Show'}
             </button>
           </div>
-        </>
+        </div>
       )}
 
-      <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-        <label style={{ margin: 0 }}>
+      <div className="form-group switch-inline">
+        <label className="switch-label">
           <input
             type="checkbox"
+            className="switch-input"
             id="prov-fb-enabled"
             checked={fbEnabled}
             onChange={handleFbEnabledChange}
           />
-          Enable backup provider
+          <span className="switch-track" aria-hidden="true"></span>
+          <span className="switch-text">Enable backup provider</span>
         </label>
         <Help id="fb-provider">
           If the primary provider fails, the backup is tried once. It must use
@@ -186,41 +189,41 @@ export function ProviderSection({
       </div>
 
       <div id="fb-provider-block" hidden={!fbEnabled}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '12px' }}>
-          <label style={{ margin: 0 }}>Backup Provider</label>
+        <div className="form-group">
+          <label htmlFor="fb-prov-preset">Backup Provider</label>
+          <select
+            id="fb-prov-preset"
+            value={fbCfg?.presetId ?? PresetId.OpenRouterJev}
+            onChange={handleFbPresetChange}
+          >
+            {PRESETS.map((p) => (
+              <option
+                key={p.id}
+                value={p.id}
+                disabled={sameProvider(configFromPreset(p, fbCfg?.timeoutMs ?? DEFAULT_TIMEOUT_MS), provider)}
+              >
+                {p.label}
+              </option>
+            ))}
+          </select>
         </div>
-        <select
-          id="fb-prov-preset"
-          value={fbCfg?.presetId ?? 'openrouter-jev'}
-          onChange={handleFbPresetChange}
-        >
-          {PRESETS.map((p) => (
-            <option
-              key={p.id}
-              value={p.id}
-              disabled={sameProvider(configFromPreset(p, fbCfg?.timeoutMs ?? DEFAULT_TIMEOUT_MS), provider)}
-            >
-              {p.label}
-            </option>
-          ))}
-        </select>
 
         <div className="field-row">
           <div>
-            <label>Model</label>
+            <label htmlFor="fb-prov-model">Model</label>
             <input
               type="text"
               id="fb-prov-model"
               value={fbCfg?.model ?? ''}
               placeholder="jev-latest"
-              disabled={fbCfg?.kind !== 'jev'}
+              disabled={fbCfg?.kind !== ProviderKind.Jev}
               onChange={(e) => {
                 if (fbCfg) setFallbackProvider({ ...fbCfg, model: e.target.value });
               }}
             />
           </div>
           <div>
-            <label>Timeout (ms)</label>
+            <label htmlFor="fb-prov-timeout">Timeout (ms)</label>
             <input
               type="number"
               id="fb-prov-timeout"
@@ -238,28 +241,26 @@ export function ProviderSection({
           </div>
         </div>
         {fbPreset?.needsKey !== false && (
-          <>
-            <label>API Key</label>
-            <div style={{ display: 'flex', gap: '6px' }}>
+          <div className="form-group">
+            <label htmlFor="fb-prov-key">API Key</label>
+            <div className="input-with-button">
               <input
                 type={showFallbackKey ? 'text' : 'password'}
                 id="fb-prov-key"
                 placeholder="your API key"
                 value={fallbackApiKey}
-                style={{ flex: 1 }}
                 onChange={(e) => setFallbackApiKey(e.target.value)}
               />
               <button
                 id="fb-prov-key-reveal"
                 className="small"
-                style={{ flex: '0', whiteSpace: 'nowrap' }}
                 type="button"
                 onClick={() => setShowFallbackKey((v) => !v)}
               >
                 {showFallbackKey ? 'Hide' : 'Show'}
               </button>
             </div>
-          </>
+          </div>
         )}
       </div>
     </>

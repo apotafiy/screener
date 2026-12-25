@@ -1,11 +1,5 @@
-import type {
-  CacheEntry,
-  FinalJudgement,
-  Judgement,
-  Schedule,
-  Strictness,
-} from './types';
-import { VerdictSource } from './types';
+import type { CacheEntry, FinalJudgement, Judgement, Schedule, Strictness } from './types';
+import { Verdict, VerdictSource } from './types';
 import { isCloseCallBlock, verdictFromNouls } from './ai/decisions';
 
 /** Projects a cache hit into a per-schedule decision. */
@@ -24,7 +18,7 @@ export function judgementFromCache(
     scheduleId: schedule.id,
     ...(viaFallback ? { viaFallback: true } : {}),
     scheduleInstanceKey,
-    ...(verdict === 'block' && isCloseCallBlock(entry.nouls, strictness)
+    ...(verdict === Verdict.Block && isCloseCallBlock(entry.nouls, strictness)
       ? { lowConfidence: true }
       : {}),
     nouls: entry.nouls,
@@ -38,7 +32,7 @@ export function finalizeJudgement(
 ): FinalJudgement {
   const chosen = selectOutcome(decisions);
   if (!chosen) {
-    return { verdict: 'allow', source: VerdictSource.Dormant, warning };
+    return { verdict: Verdict.Allow, source: VerdictSource.Dormant, warning };
   }
   return {
     verdict: chosen.verdict,
@@ -62,7 +56,7 @@ export function finalizeJudgement(
  */
 export function selectOutcome(decisions: Judgement[]): Judgement | null {
   const stopped = decisions.find(
-    (d) => d.verdict === 'block' || d.source === VerdictSource.Error,
+    (d) => d.verdict === Verdict.Block || d.source === VerdictSource.Error,
   );
   if (stopped) return stopped;
 

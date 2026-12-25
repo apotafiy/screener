@@ -1,5 +1,5 @@
-import type { PresetId, ProviderConfig, ProviderKind, Schedule, Settings } from './types';
-import { Strictness } from './types';
+import type { ProviderConfig, Schedule, Settings } from './types';
+import { PresetId, ProviderKind, Strictness } from './types';
 
 export const DEFAULT_TIMEOUT_MS = 5000;
 
@@ -14,25 +14,25 @@ interface Preset {
 
 export const PRESETS: Preset[] = [
   {
-    id: 'openrouter-jev',
+    id: PresetId.OpenRouterJev,
     label: 'OpenRouter (Jev decision model)',
-    kind: 'jev',
+    kind: ProviderKind.Jev,
     baseUrl: 'https://openrouter.ai/api/alpha/decisions',
     model: 'typesafe/jev-1.13',
     needsKey: true,
   },
   {
-    id: 'typesafe',
+    id: PresetId.TypeSafe,
     label: 'TypeSafe (Jev decision model)',
-    kind: 'jev',
+    kind: ProviderKind.Jev,
     baseUrl: 'https://api.typesafe.ai/v1/systemone',
     model: 'jev-latest',
     needsKey: true,
   },
   {
-    id: 'mock',
+    id: PresetId.Mock,
     label: 'Mock (testing)',
-    kind: 'mock',
+    kind: ProviderKind.Mock,
     baseUrl: '',
     model: 'mock',
     needsKey: false,
@@ -55,10 +55,10 @@ export function sameProvider(a: ProviderConfig, b: ProviderConfig): boolean {
 }
 
 export function defaultProvider(): ProviderConfig {
-  const p = presetById('openrouter-jev');
+  const p = presetById(PresetId.OpenRouterJev);
   return {
     kind: p.kind,
-    presetId: 'openrouter-jev',
+    presetId: PresetId.OpenRouterJev,
     baseUrl: p.baseUrl,
     model: p.model,
     timeoutMs: DEFAULT_TIMEOUT_MS,

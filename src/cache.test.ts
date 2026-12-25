@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { criteriaHash, cachePut, cacheGet, findCached, touchLru, evictToCap } from './cache';
 import type { CacheEntry, Schedule } from './types';
-
+import { ProviderKind, PresetId } from './types';
 function sched(overrides: Partial<Schedule> = {}): Schedule {
   return {
     id: 's1',
@@ -53,11 +53,11 @@ describe('criteriaHash', () => {
 
   it('changes when provider/model changes', () => {
     const base = criteriaHash(sched());
-    expect(criteriaHash(sched(), { kind: 'jev', presetId: 'typesafe', baseUrl: '', model: 'a', timeoutMs: 1000 })).not.toBe(base);
+    expect(criteriaHash(sched(), { kind: ProviderKind.Jev, presetId: PresetId.TypeSafe, baseUrl: '', model: 'a', timeoutMs: 1000 })).not.toBe(base);
     expect(
-      criteriaHash(sched(), { kind: 'jev', presetId: 'typesafe', baseUrl: '', model: 'a', timeoutMs: 1000 }),
+      criteriaHash(sched(), { kind: ProviderKind.Jev, presetId: PresetId.TypeSafe, baseUrl: '', model: 'a', timeoutMs: 1000 }),
     ).not.toBe(
-      criteriaHash(sched(), { kind: 'jev', presetId: 'typesafe', baseUrl: '', model: 'b', timeoutMs: 1000 }),
+      criteriaHash(sched(), { kind: ProviderKind.Jev, presetId: PresetId.TypeSafe, baseUrl: '', model: 'b', timeoutMs: 1000 }),
     );
   });
 
@@ -81,8 +81,8 @@ describe('criteriaHash', () => {
   });
 
   it('same provider with different model yields different hash', () => {
-    const base = criteriaHash(sched(), { kind: 'jev', presetId: 'typesafe', baseUrl: '', model: 'jev-latest', timeoutMs: 1000 });
-    expect(criteriaHash(sched(), { kind: 'jev', presetId: 'typesafe', baseUrl: '', model: 'jev-1.13.0', timeoutMs: 1000 })).not.toBe(base);
+    const base = criteriaHash(sched(), { kind: ProviderKind.Jev, presetId: PresetId.TypeSafe, baseUrl: '', model: 'jev-latest', timeoutMs: 1000 });
+    expect(criteriaHash(sched(), { kind: ProviderKind.Jev, presetId: PresetId.TypeSafe, baseUrl: '', model: 'jev-1.13.0', timeoutMs: 1000 })).not.toBe(base);
   });
 
   it('no provider yields a hash', () => {

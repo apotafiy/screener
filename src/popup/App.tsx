@@ -39,27 +39,52 @@ export function App() {
   }, [status, now]);
 
   const schedules = (status?.schedules ?? []).filter((x) => x.windowEndTs > now);
+  const statusClass = error
+    ? 'status-card is-error'
+    : schedules.length > 0
+      ? 'status-card is-active'
+      : 'status-card';
 
   return (
-    <>
+    <main className="popup">
       <header>
-        <h1>Screener</h1>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <img src="../screener-logo.png" alt="" />
+          </span>
+          <h1>Screener</h1>
+        </div>
+      </header>
+
+      <section className={statusClass}>
         {error ? (
           <>
-            <span>Extension error</span>
-            <span>Check chrome://extensions</span>
+            <div className="status-head">
+              <span className="status-dot" aria-hidden="true" />
+              <span className="status-label">Extension error</span>
+            </div>
+            <p className="status-detail">Check chrome://extensions</p>
           </>
         ) : !status ? (
-          <span>Loading…</span>
+          <div className="status-head">
+            <span className="status-spinner" aria-hidden="true" />
+            <span className="status-label">Loading…</span>
+          </div>
         ) : schedules.length === 0 ? (
-          <span>No active schedule</span>
+          <div className="status-head">
+            <span className="status-dot" aria-hidden="true" />
+            <span className="status-label">No active schedule</span>
+          </div>
         ) : (
           <>
-            <span>
-              {schedules.length === 1
-                ? 'Active schedule'
-                : `Active schedules (${schedules.length})`}
-            </span>
+            <div className="status-head">
+              <span className="status-dot" aria-hidden="true" />
+              <span className="status-label">
+                {schedules.length === 1
+                  ? 'Active schedule'
+                  : `Active schedules (${schedules.length})`}
+              </span>
+            </div>
             <ul className="active-schedules">
               {schedules.map((x) => (
                 <li key={x.id}>
@@ -72,13 +97,15 @@ export function App() {
             </ul>
           </>
         )}
-      </header>
+      </section>
+
       {status && (
         <div className="blocked-today">
           <span className="stat-val">{status.blockedStats.today}</span>
           <span className="stat-lbl">Videos Blocked Today</span>
         </div>
       )}
+
       <footer>
         <a
           href="#"
@@ -88,9 +115,18 @@ export function App() {
             chrome.runtime.openOptionsPage();
           }}
         >
-          Settings
+          <span>Settings</span>
+          <svg className="chevron" viewBox="0 0 12 12" width="11" height="11" fill="none" aria-hidden="true">
+            <path
+              d="m4.5 2.5 3.5 3.5-3.5 3.5"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </a>
       </footer>
-    </>
+    </main>
   );
 }

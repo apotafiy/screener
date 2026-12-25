@@ -1,24 +1,5 @@
-import type {
-  CheckResponse,
-  AnyRequest,
-  ExtensionStatusResponse,
-  FinalJudgement,
-  Judgement,
-  ProviderConfig,
-  Schedule,
-  Settings,
-  VideoMetadata,
-  TestCriteriaResponse,
-  MetadataRequest,
-  DescriptionRequest,
-  PlayerMetadataRequest,
-  MetadataScrapeResponse,
-  DescriptionScrapeResponse,
-  PlayerMetadataResponse,
-  ScreenVideoResponse,
-  NoulDecision,
-} from '../types';
-import { EvaluationSource, MessageType, Strictness, VerdictSource } from '../types';
+import type { CheckResponse, AnyRequest, ExtensionStatusResponse, FinalJudgement, Judgement, ProviderConfig, Schedule, Settings, VideoMetadata, TestCriteriaResponse, MetadataRequest, DescriptionRequest, PlayerMetadataRequest, MetadataScrapeResponse, DescriptionScrapeResponse, PlayerMetadataResponse, ScreenVideoResponse, NoulDecision } from '../types';
+import { EvaluationSource, MessageType, Strictness, Verdict, VerdictSource } from '../types';
 import { Semaphore } from '../semaphore';
 import { loadSettings, loadApiKey, loadFallbackApiKey } from '../storage';
 import {
@@ -210,7 +191,7 @@ async function decide(
   if (block.matched) {
     return {
       judgement: {
-        verdict: 'block',
+        verdict: Verdict.Block,
         reason: `matches blocked keyword: ${block.entry}`,
         source: VerdictSource.Keyword,
         ...scheduleRef,
@@ -222,7 +203,7 @@ async function decide(
   if (allow.matched) {
     return {
       judgement: {
-        verdict: 'allow',
+        verdict: Verdict.Allow,
         reason: `matches allowed keyword: ${allow.entry}`,
         source: VerdictSource.Keyword,
         ...scheduleRef,
@@ -231,7 +212,7 @@ async function decide(
   }
 
   if (!schedule.allowCriteria.trim() && !schedule.blockCriteria.trim()) {
-    return { judgement: { verdict: 'allow', source: VerdictSource.Empty, ...scheduleRef } };
+    return { judgement: { verdict: Verdict.Allow, source: VerdictSource.Empty, ...scheduleRef } };
   }
 
   const apiKey = await loadApiKey();
@@ -247,7 +228,7 @@ async function decide(
   if (!result.decision) {
     return {
       judgement: {
-        verdict: 'allow',
+        verdict: Verdict.Allow,
         source: VerdictSource.Error,
         error: result.error ?? 'AI call failed',
         ...scheduleRef,
@@ -262,7 +243,7 @@ async function decide(
     source: VerdictSource.Ai,
     viaFallback: result.usedFallback,
     ...scheduleRef,
-    ...(verdict === 'block' && isCloseCallBlock(result.decision, strictness)
+    ...(verdict === Verdict.Block && isCloseCallBlock(result.decision, strictness)
       ? { lowConfidence: true }
       : {}),
   };
@@ -354,7 +335,7 @@ async function evaluate(
     if (!pendingIds.has(schedule.id)) {
       log(`schedule "${schedule.name}" bypass`);
       decisions.push({
-        verdict: 'allow',
+        verdict: Verdict.Allow,
         source: VerdictSource.Bypass,
         scheduleName: schedule.name,
         scheduleId: schedule.id,
@@ -396,14 +377,14 @@ async function evaluate(
       const fallbackHit = await cacheGet(videoId, fallbackHash);
       if (fallbackHit && fallbackHit.thinMetadata === false) {
         const judgement = applyCacheHit({ entry: fallbackHit, viaFallback: true });
-        if (judgement.verdict === 'block') return buildResult();
+        if (judgement.verdict === Verdict.Block) return buildResult();
         continue;
       }
     }
 
     if (hit && !deferredHit) {
       const judgement = applyCacheHit(hit);
-      if (judgement.verdict === 'block') return buildResult();
+      if (judgement.verdict === Verdict.Block) return buildResult();
       continue;
     }
 
@@ -415,13 +396,13 @@ async function evaluate(
         if (deferredHit) {
           log(`metadata unavailable; using thin cache entry for "${schedule.name}"`);
           const judgement = applyCacheHit(deferredHit);
-          if (judgement.verdict === 'block') return buildResult();
+          if (judgement.verdict === Verdict.Block) return buildResult();
           continue;
         }
         log('metadata unavailable');
         console.error(`Screener: could not read metadata for ${videoId}`);
         decisions.push({
-          verdict: 'allow',
+          verdict: Verdict.Allow,
           source: VerdictSource.Error,
           error: 'Could not read video metadata.',
           scheduleName: schedule.name,
@@ -439,7 +420,7 @@ async function evaluate(
       // The watch page could not add a description either, so the thin entry
       // is still the best evidence available.
       const judgement = applyCacheHit(deferredHit);
-      if (judgement.verdict === 'block') return buildResult();
+      if (judgement.verdict === Verdict.Block) return buildResult();
       continue;
     }
     if (deferredHit) {
@@ -462,7 +443,7 @@ async function evaluate(
           // provider is unavailable; the console still records the failure.
           log(`AI failed; using thin cache entry for "${schedule.name}"`);
           const judgement = applyCacheHit(deferredHit);
-          if (judgement.verdict === 'block') return buildResult();
+          if (judgement.verdict === Verdict.Block) return buildResult();
           continue;
         }
         console.error('Screener: AI call failed', decision.judgement.error);
@@ -477,7 +458,7 @@ async function evaluate(
         return buildResult();
       }
       decisions.push({ ...decision.judgement, scheduleInstanceKey: instanceKey });
-      if (decision.judgement.verdict === 'block') return buildResult();
+      if (decision.judgement.verdict === Verdict.Block) return buildResult();
       continue;
     }
 
@@ -489,7 +470,7 @@ async function evaluate(
       primaryError: decision.primaryError,
       scheduleInstanceKey: instanceKey,
     });
-    if (decision.judgement.verdict === 'block') return buildResult();
+    if (decision.judgement.verdict === Verdict.Block) return buildResult();
   }
 
   return buildResult();
@@ -497,7 +478,7 @@ async function evaluate(
 
 /** Increments the daily blocked counter once for a completed block. */
 async function recordBlockedDecision(final: FinalJudgement): Promise<void> {
-  if (final.verdict === 'block') await recordBlocked();
+  if (final.verdict === Verdict.Block) await recordBlocked();
 }
 
 /** Writes one check's per-schedule decisions to the audit log. */
@@ -561,7 +542,7 @@ chrome.runtime.onMessage.addListener((message: AnyRequest, sender, sendResponse)
         sendResponse({
           type: MessageType.ScreenVideoResult,
           videoId: message.videoId,
-          verdict: 'allow',
+          verdict: Verdict.Allow,
           source: VerdictSource.Error,
         });
       });
@@ -582,7 +563,7 @@ chrome.runtime.onMessage.addListener((message: AnyRequest, sender, sendResponse)
       .then(sendResponse)
       .catch((e) =>
         sendResponse({
-          verdict: 'allow',
+          verdict: Verdict.Allow,
           source: VerdictSource.Error,
           error: e instanceof Error ? e.message : String(e),
         }),
@@ -601,7 +582,7 @@ function failOpenResponse(videoId: string, e: unknown): CheckResponse {
   return {
     type: MessageType.CheckResult,
     videoId,
-    verdict: 'allow',
+    verdict: Verdict.Allow,
     source: VerdictSource.Error,
     error: e instanceof Error ? e.message : String(e),
     warning: undefined,
@@ -652,7 +633,7 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
     // Unexpected failure (e.g. storage error) must still fail open.
     console.error('Screener: unexpected error during check', e);
     decisions = [{
-      verdict: 'allow',
+      verdict: Verdict.Allow,
       source: VerdictSource.Error,
       error: 'An unexpected error occurred. Full details have been logged in the extension\'s service worker console (chrome://extensions → Screener → service worker).',
     }];
@@ -674,7 +655,7 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
   // otherwise the setting is authoritative. The content script sends this
   // flag back with the bypass request.
   const bypassOverride =
-    !tempBypassEnabled && final.verdict === 'block' && final.lowConfidence === true;
+    !tempBypassEnabled && final.verdict === Verdict.Block && final.lowConfidence === true;
   const canBypass = tempBypassEnabled || bypassOverride;
 
   // Bookkeeping must never prevent the response from being sent.
@@ -732,7 +713,7 @@ async function handleFeedVideo(
     return {
       type: MessageType.ScreenVideoResult,
       videoId,
-      verdict: 'allow',
+      verdict: Verdict.Allow,
       source: VerdictSource.Error,
     };
   }
@@ -773,7 +754,7 @@ async function handleTestCriteria(
   if (!meta) {
     console.warn(`Screener: [${EvaluationSource.Test}] ${videoId} metadata unavailable`);
     return {
-      verdict: 'allow',
+      verdict: Verdict.Allow,
       source: VerdictSource.Error,
       error: 'Could not fetch video metadata for that link.',
     };

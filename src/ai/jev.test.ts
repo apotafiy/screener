@@ -3,10 +3,11 @@ import type { ProviderConfig, Schedule, VideoMetadata } from '../types';
 import { jev, buildState, buildQuestions, toDecision, TAGS_MAX_CHARS } from './jev';
 import { DESCRIPTION_MAX_CHARS } from '../youtube';
 import type { NoulAnswer } from './jev';
+import { ProviderKind, PresetId } from '../types';
 
 const cfg: ProviderConfig = {
-  kind: 'jev',
-  presetId: 'typesafe',
+  kind: ProviderKind.Jev,
+  presetId: PresetId.TypeSafe,
   baseUrl: 'https://api.typesafe.ai/v1/systemone',
   model: 'jev-latest',
   timeoutMs: 5000,

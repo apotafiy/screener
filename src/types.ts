@@ -1,6 +1,13 @@
-export type ProviderKind = 'jev' | 'mock';
+export enum ProviderKind {
+  Jev = 'jev',
+  Mock = 'mock',
+}
 
-export type PresetId = 'openrouter-jev' | 'typesafe' | 'mock';
+export enum PresetId {
+  OpenRouterJev = 'openrouter-jev',
+  TypeSafe = 'typesafe',
+  Mock = 'mock',
+}
 
 export enum MessageType {
   Check = 'CHECK',
@@ -63,7 +70,10 @@ export enum Strictness {
   High = 'high',
 }
 
-export type Verdict = 'allow' | 'block';
+export enum Verdict {
+  Allow = 'allow',
+  Block = 'block',
+}
 
 /**
  * A decision model's calibrated answers for the two content-filter questions.

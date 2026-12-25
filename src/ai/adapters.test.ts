@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderConfig, Schedule } from '../types';
 import { mock } from './mock';
+import { ProviderKind, PresetId } from '../types';
 
 const cfg: ProviderConfig = {
-  kind: 'mock',
-  presetId: 'mock',
+  kind: ProviderKind.Mock,
+  presetId: PresetId.Mock,
   baseUrl: '',
   model: 'mock',
   timeoutMs: 12000,

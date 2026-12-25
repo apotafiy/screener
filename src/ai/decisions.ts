@@ -1,5 +1,5 @@
-import type { NoulDecision, Verdict } from '../types';
-import { Strictness } from '../types';
+import type { NoulDecision } from '../types';
+import { Strictness, Verdict } from '../types';
 
 export interface NoulThresholds {
   /** Block when P(matches BLOCK criteria) >= block. */
@@ -31,9 +31,9 @@ export const THRESHOLDS: Record<Strictness, NoulThresholds> = {
  */
 export function verdictFromNouls(n: NoulDecision, strictness: Strictness): Verdict {
   const { block, allow } = THRESHOLDS[strictness];
-  if (n.matchesBlock !== undefined && n.matchesBlock >= block) return 'block';
-  if (n.matchesAllow !== undefined && n.matchesAllow <= allow) return 'block';
-  return 'allow';
+  if (n.matchesBlock !== undefined && n.matchesBlock >= block) return Verdict.Block;
+  if (n.matchesAllow !== undefined && n.matchesAllow <= allow) return Verdict.Block;
+  return Verdict.Allow;
 }
 
 /** How far below the allow cutoff still counts as a close call. */

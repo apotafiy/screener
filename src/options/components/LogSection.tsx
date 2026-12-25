@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import type { LogEntry, NoulDecision, Strictness } from '../../types';
 import { loadLog, clearLog } from '../../log';
+import { Verdict } from '../../types';
 
 /** Local time from year to seconds; the tooltip keeps the locale form. */
 function formatTime(ts: number): string {
@@ -57,32 +58,42 @@ function detailsTitle(e: LogEntry): string | undefined {
 export function LogSection() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
 
-  const reload = async () => {
-    const log = await loadLog();
-    setEntries(log);
-  };
-
   useEffect(() => {
-    void reload();
+    let cancelled = false;
+    const refresh = () => {
+      void loadLog().then((log) => {
+        if (!cancelled) setEntries(log);
+      });
+    };
+    const onChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ) => {
+      if (areaName === 'local' && changes.decisionLog) refresh();
+    };
+
+    refresh();
+    chrome.storage.onChanged.addListener(onChange);
+    return () => {
+      cancelled = true;
+      chrome.storage.onChanged.removeListener(onChange);
+    };
   }, []);
 
   const handleClear = async () => {
     await clearLog();
-    await reload();
   };
 
   return (
     <>
-      <div>
-        <button className="danger small" onClick={handleClear}>
+      <div className="section-toolbar">
+        <button type="button" className="danger small" onClick={handleClear}>
           Clear
         </button>
       </div>
       <div id="log-table">
         {entries.length === 0 ? (
-          <p style={{ color: '#999', fontSize: '13px', padding: '12px' }}>
-            No decisions yet.
-          </p>
+          <p className="log-empty">No decisions yet.</p>
         ) : (
           <table>
             <thead>
@@ -125,10 +136,10 @@ export function LogSection() {
                     </td>
                     <td
                       className={`log-verdict ${
-                        e.verdict === 'block' ? 'log-block' : 'log-allow'
+                        e.verdict === Verdict.Block ? 'log-block' : 'log-allow'
                       }`}
                     >
-                      {e.verdict}
+                      <span className="log-badge">{e.verdict}</span>
                     </td>
                     <td
                       className="log-source"

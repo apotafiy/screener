@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import type { LogEntry } from './types';
-import { EvaluationSource, Strictness, VerdictSource } from './types';
+import { EvaluationSource, Strictness, Verdict, VerdictSource } from './types';
 import { appendLogs, buildLogEntries, clearLog, loadLog } from './log';
 
 const store = new Map<string, unknown>();
@@ -30,7 +30,7 @@ function entry(i: number): LogEntry {
     title: `title ${i}`,
     scheduleId: 's1',
     scheduleName: 'Test',
-    verdict: 'allow',
+    verdict: Verdict.Allow,
     source: VerdictSource.Cache,
   };
 }
@@ -45,7 +45,7 @@ describe('buildLogEntries', () => {
       strictness: Strictness.Medium,
       decisions: [
         {
-          verdict: 'block',
+          verdict: Verdict.Block,
           source: VerdictSource.Ai,
           scheduleId: 's1',
           scheduleName: 'Work hours',
@@ -55,13 +55,13 @@ describe('buildLogEntries', () => {
           viaFallback: true,
         },
         {
-          verdict: 'allow',
+          verdict: Verdict.Allow,
           source: VerdictSource.Bypass,
           scheduleId: 's2',
           scheduleName: 'Evening',
         },
         {
-          verdict: 'allow',
+          verdict: Verdict.Allow,
           source: VerdictSource.Error,
           scheduleId: 's3',
           scheduleName: 'Late',
@@ -79,7 +79,7 @@ describe('buildLogEntries', () => {
       surface: EvaluationSource.Search,
       scheduleId: 's1',
       scheduleName: 'Work hours',
-      verdict: 'block',
+      verdict: Verdict.Block,
       source: VerdictSource.Ai,
       reason: 'matches block criteria',
       nouls: { matchesBlock: 0.92 },

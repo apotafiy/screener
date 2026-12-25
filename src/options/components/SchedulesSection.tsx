@@ -30,11 +30,13 @@ function swap<T>(arr: T[], i: number, j: number): void {
 interface Props {
   schedules: Schedule[];
   setSchedules: (s: Schedule[]) => void;
+  canEnableSchedules: boolean;
 }
 
 export function SchedulesSection({
   schedules,
   setSchedules,
+  canEnableSchedules,
 }: Props) {
   const handleUpdate = (index: number, updates: Partial<Schedule>) => {
     const next = [...schedules];
@@ -68,6 +70,13 @@ export function SchedulesSection({
 
   return (
     <>
+      {!canEnableSchedules && (
+        <div className="section-note" role="status">
+          Add the missing provider API key in Provider to enable unchecked
+          schedules. Enabled schedules can still be unchecked, or you can save
+          with every schedule disabled.
+        </div>
+      )}
       {schedules.map((s, i) => (
         <ScheduleCard
           key={s.id || i}
@@ -75,14 +84,15 @@ export function SchedulesSection({
           index={i}
           isFirst={i === 0}
           isLast={i === schedules.length - 1}
+          canEnableSchedules={canEnableSchedules}
           onUpdate={handleUpdate}
           onMoveUp={handleMoveUp}
           onMoveDown={handleMoveDown}
           onDelete={handleDelete}
         />
       ))}
-      <div>
-        <button className="primary" onClick={handleAdd}>
+      <div className="section-actions">
+        <button className="primary" type="button" onClick={handleAdd}>
           + Add Schedule
         </button>
       </div>

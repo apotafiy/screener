@@ -35,19 +35,19 @@ export function StatsSection() {
 
   return (
     <div className="blocked-stats">
-      <div>
+      <div className="stat-card">
         <span className="stat-val">{stats.today}</span>
         <span className="stat-lbl">Blocked today</span>
       </div>
-      <div title="Since Monday">
+      <div className="stat-card" title="Since Monday">
         <span className="stat-val">{stats.week}</span>
         <span className="stat-lbl">Blocked this week (Mon)</span>
       </div>
-      <div>
+      <div className="stat-card">
         <span className="stat-val">{stats.month}</span>
         <span className="stat-lbl">Blocked this month</span>
       </div>
-      <div>
+      <div className="stat-card">
         <span className="stat-val">{stats.allTime}</span>
         <span className="stat-lbl">Blocked all time</span>
       </div>

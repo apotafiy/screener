@@ -1,19 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { Schedule } from '../../types';
 import { CRITERIA_MAX_CHARS } from '../../schema';
+import { Icon, IconName } from './Icon';
+import { TimeField } from './TimeField';
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-function minutesToTime(m: number): string {
-  const h = Math.floor(m / 60);
-  const min = m % 60;
-  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
-}
-
-function timeToMinutes(t: string): number {
-  const [h, m] = t.split(':').map(Number) as [number, number];
-  return h * 60 + m;
-}
 
 function lines(s: string): string[] {
   return s
@@ -22,11 +13,44 @@ function lines(s: string): string[] {
     .filter(Boolean);
 }
 
+interface KeywordTextareaProps {
+  id: string;
+  value: string[];
+  placeholder: string;
+  onChange: (keywords: string[]) => void;
+}
+
+/**
+ * Keeps the raw text while editing so Enter and trailing spaces survive, then
+ * commits the normalized keyword array on blur.
+ */
+function KeywordTextarea({ id, value, placeholder, onChange }: KeywordTextareaProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? value.join('\n');
+
+  return (
+    <textarea
+      id={id}
+      rows={2}
+      placeholder={placeholder}
+      value={text}
+      onFocus={() => setDraft(value.join('\n'))}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft === null) return;
+        onChange(lines(draft));
+        setDraft(null);
+      }}
+    />
+  );
+}
+
 interface Props {
   schedule: Schedule;
   index: number;
   isFirst: boolean;
   isLast: boolean;
+  canEnableSchedules: boolean;
   onUpdate: (index: number, updates: Partial<Schedule>) => void;
   onMoveUp: (index: number) => void;
   onMoveDown: (index: number) => void;
@@ -38,11 +62,15 @@ export function ScheduleCard({
   index,
   isFirst,
   isLast,
+  canEnableSchedules,
   onUpdate,
   onMoveUp,
   onMoveDown,
   onDelete,
 }: Props) {
+  const scheduleKey = schedule.id || String(index);
+  const fieldId = (field: string) => `schedule-${scheduleKey}-${field}`;
+
   const handleDayToggle = (day: number) => {
     const newDays = schedule.days.includes(day)
       ? schedule.days.filter((d) => d !== day)
@@ -58,25 +86,28 @@ export function ScheduleCard({
           className="sc-name-input"
           value={schedule.name}
           placeholder="Schedule name"
+          aria-label="Schedule name"
           onChange={(e) => onUpdate(index, { name: e.target.value })}
         />
         <button
-          className="sc-move move-up"
+          className="sc-move"
           disabled={isFirst}
           title="Move up"
+          aria-label="Move schedule up"
           type="button"
           onClick={() => onMoveUp(index)}
         >
-          ↑
+          <Icon name={IconName.ChevronUp} size={16} />
         </button>
         <button
-          className="sc-move move-down"
+          className="sc-move"
           disabled={isLast}
           title="Move down"
+          aria-label="Move schedule down"
           type="button"
           onClick={() => onMoveDown(index)}
         >
-          ↓
+          <Icon name={IconName.ChevronDown} size={16} />
         </button>
         <button
           className="sc-delete small danger"
@@ -87,54 +118,53 @@ export function ScheduleCard({
         </button>
       </div>
 
-      <div className="sc-chk">
-        <label>
-          <input
-            type="checkbox"
-            checked={schedule.enabled}
-            onChange={(e) => onUpdate(index, { enabled: e.target.checked })}
-          />{' '}
-          Enabled
-        </label>
-      </div>
+      <div className="sc-meta">
+        <div className="sc-chk">
+          <label className="switch-label">
+            <input
+              type="checkbox"
+              className="switch-input"
+              checked={schedule.enabled}
+              disabled={!schedule.enabled && !canEnableSchedules}
+              onChange={(e) => onUpdate(index, { enabled: e.target.checked })}
+            />
+            <span className="switch-track" aria-hidden="true"></span>
+            <span className="switch-text">Enabled</span>
+          </label>
+        </div>
 
-      <div className="sc-chk">
-        <label>Days</label>
-        <div className="day-toggles">
-          {DAY_LABELS.map((lbl, d) => (
-            <button
-              key={d}
-              className={`day-btn ${schedule.days.includes(d) ? 'active' : ''}`}
-              type="button"
-              onClick={() => handleDayToggle(d)}
-            >
-              {lbl.charAt(0)}
-            </button>
-          ))}
+        <div className="sc-chk sc-days">
+          <label>Days</label>
+          <div className="day-toggles" role="group" aria-label="Days">
+            {DAY_LABELS.map((lbl, d) => (
+              <button
+                key={d}
+                className={`day-btn ${schedule.days.includes(d) ? 'active' : ''}`}
+                type="button"
+                aria-label={lbl}
+                aria-pressed={schedule.days.includes(d)}
+                onClick={() => handleDayToggle(d)}
+              >
+                {lbl.charAt(0)}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       <div className="field-row">
-        <div>
-          <label>Start</label>
-          <input
-            type="time"
-            value={minutesToTime(schedule.startMinutes)}
-            onChange={(e) =>
-              onUpdate(index, { startMinutes: timeToMinutes(e.target.value) })
-            }
-          />
-        </div>
-        <div>
-          <label>End</label>
-          <input
-            type="time"
-            value={minutesToTime(schedule.endMinutes)}
-            onChange={(e) =>
-              onUpdate(index, { endMinutes: timeToMinutes(e.target.value) })
-            }
-          />
-        </div>
+        <TimeField
+          id={fieldId('start')}
+          label="Start"
+          value={schedule.startMinutes}
+          onChange={(startMinutes) => onUpdate(index, { startMinutes })}
+        />
+        <TimeField
+          id={fieldId('end')}
+          label="End"
+          value={schedule.endMinutes}
+          onChange={(endMinutes) => onUpdate(index, { endMinutes })}
+        />
       </div>
 
       {schedule.endMinutes <= schedule.startMinutes && (
@@ -143,8 +173,9 @@ export function ScheduleCard({
 
       <div className="field-row">
         <div>
-          <label>Allow Criteria</label>
+          <label htmlFor={fieldId('allow-criteria')}>Allow Criteria</label>
           <textarea
+            id={fieldId('allow-criteria')}
             rows={2}
             maxLength={CRITERIA_MAX_CHARS}
             placeholder="e.g. Software engineering, Linux, mathematics…"
@@ -155,8 +186,9 @@ export function ScheduleCard({
           />
         </div>
         <div>
-          <label>Block Criteria</label>
+          <label htmlFor={fieldId('block-criteria')}>Block Criteria</label>
           <textarea
+            id={fieldId('block-criteria')}
             rows={2}
             maxLength={CRITERIA_MAX_CHARS}
             placeholder="e.g. Gaming, vlogs, reaction content…"
@@ -170,24 +202,28 @@ export function ScheduleCard({
 
       <div className="field-row">
         <div>
-          <label>Allow Keywords (one per line)</label>
-          <textarea
-            rows={2}
+          <label htmlFor={fieldId('allow-keywords')}>
+            Allow Keywords (one per line)
+          </label>
+          <KeywordTextarea
+            id={fieldId('allow-keywords')}
+            value={schedule.allowKeywords}
             placeholder={'linux\nprogramming'}
-            value={schedule.allowKeywords.join('\n')}
-            onChange={(e) =>
-              onUpdate(index, { allowKeywords: lines(e.target.value) })
+            onChange={(allowKeywords) =>
+              onUpdate(index, { allowKeywords })
             }
           />
         </div>
         <div>
-          <label>Block Keywords (one per line)</label>
-          <textarea
-            rows={2}
+          <label htmlFor={fieldId('block-keywords')}>
+            Block Keywords (one per line)
+          </label>
+          <KeywordTextarea
+            id={fieldId('block-keywords')}
+            value={schedule.blockKeywords}
             placeholder={'minecraft\nchannel:GamerDude'}
-            value={schedule.blockKeywords.join('\n')}
-            onChange={(e) =>
-              onUpdate(index, { blockKeywords: lines(e.target.value) })
+            onChange={(blockKeywords) =>
+              onUpdate(index, { blockKeywords })
             }
           />
         </div>

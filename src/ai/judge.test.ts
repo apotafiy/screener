@@ -1,18 +1,19 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { ProviderConfig, Schedule, VideoMetadata } from '../types';
 import { judge } from './judge';
+import { ProviderKind, PresetId } from '../types';
 
 const primaryCfg: ProviderConfig = {
-  kind: 'jev',
-  presetId: 'typesafe',
+  kind: ProviderKind.Jev,
+  presetId: PresetId.TypeSafe,
   baseUrl: 'https://primary.example.com/v1/systemone',
   model: 'primary-model',
   timeoutMs: 5000,
 };
 
 const fallbackCfg: ProviderConfig = {
-  kind: 'jev',
-  presetId: 'typesafe',
+  kind: ProviderKind.Jev,
+  presetId: PresetId.TypeSafe,
   baseUrl: 'https://fallback.example.com/v1/systemone',
   model: 'fallback-model',
   timeoutMs: 5000,

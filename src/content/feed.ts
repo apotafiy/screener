@@ -4,7 +4,7 @@
 // hardcodes the search surface: /results, ytd-search, search selectors, and the
 // search-specific early-block layout. Another surface needs its own adapter.
 import type { CardState, ScreenVideoRequest, ScreenVideoResponse } from '../types';
-import { EvaluationSource, MessageType } from '../types';
+import { EvaluationSource, MessageType, Verdict } from '../types';
 import { parseVideoId } from '../youtube';
 // Content-script CSS does not cross into shadow roots, so this same text is
 // injected into any open shadow root that hosts feed UI.
@@ -511,7 +511,7 @@ function queryDeep<T extends Element>(container: ParentNode, selector: string): 
 
   /** True only for blocks that should be hidden; close calls stay visible. */
   function isConfidentBlock(response: ScreenVideoResponse): boolean {
-    return response.verdict === 'block' && response.lowConfidence !== true;
+    return response.verdict === Verdict.Block && response.lowConfidence !== true;
   }
 
   /**

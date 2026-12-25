@@ -1,4 +1,5 @@
 import type { ProviderConfig, Schedule, VideoMetadata, Adapter, NoulDecision } from '../types';
+import { ProviderKind } from '../types';
 import { jev } from './jev';
 import { mock } from './mock';
 
@@ -6,9 +7,9 @@ const RETRY_DELAYS_MS = [400, 1200];
 
 function adapterFor(config: ProviderConfig): Adapter {
   switch (config.kind) {
-    case 'mock':
+    case ProviderKind.Mock:
       return mock;
-    case 'jev':
+    case ProviderKind.Jev:
     default:
       return jev;
   }

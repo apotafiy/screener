@@ -1,16 +1,8 @@
 // Screener gate — content script injected at document_start on YouTube.
 //
 // NOTE: styles live in public/gate.css.
-import type {
-  CheckRequest,
-  CheckResponse,
-  TempBypassRequest,
-  TempBypassResponse,
-  ContentRequest,
-  PlayerMetadataResponse,
-  VideoMetadata,
-} from '../types';
-import { MessageType } from '../types';
+import type { CheckRequest, CheckResponse, TempBypassRequest, TempBypassResponse, ContentRequest, PlayerMetadataResponse, VideoMetadata } from '../types';
+import { MessageType, Verdict } from '../types';
 import { fetchMetadataFromPlayer } from '../youtube';
 
 enum OverlayKind {
@@ -468,7 +460,7 @@ enum OverlayKind {
       if (res.type !== MessageType.CheckResult) return;
 
       // Clean allow: no overlay, no fullscreen exit.
-      if (!res.error && res.verdict === 'allow') {
+      if (!res.error && res.verdict === Verdict.Allow) {
         if (res.warning) showToast(res.warning);
         destroyOverlay();
         return;

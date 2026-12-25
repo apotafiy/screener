@@ -9,8 +9,13 @@ re-deriving it.
 - **Option 1 is implemented** (2026-12-10). The notes below are the original
   planning rationale; this top section reflects the current state.
 - Harness: `src/dev/chrome-stub.ts`, `src/dev/options-dev.{html,tsx}`,
-  `vite.dev.config.ts`, `scripts/ui.mjs` (client), `scripts/ui-daemon.mjs`
-  (keep-alive browser). Production code untouched.
+  `src/dev/popup-dev.{html,tsx}` (popup preview), `vite.dev.config.ts`,
+  `scripts/ui.mjs` (client), `scripts/ui-daemon.mjs` (keep-alive browser).
+  Production code untouched.
+- The stub also implements `storage.onChanged`, canned ExtensionStatus for the
+  popup, and `openOptionsPage`. Seed data includes settings, log, and stats.
+- `color <light|dark>` and `viewport <w> <h>` support visual theme/responsive
+  checks.
 - `playwright ^1.66.0` installed; Chromium lives in `~/.cache/ms-playwright`.
 - The daemon keeps Chromium open between CLI calls, so panel/scroll/form state
   survives `click` → `shot`. Storage is localStorage-backed and seeded.

@@ -64,6 +64,11 @@ async function waitForApp(page) {
 function seedData() {
   const now = Date.now();
   const min = 60_000;
+  const dayKey = (daysAgo) => {
+    const date = new Date(now - daysAgo * 24 * 60 * min);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  };
   return {
     settings: {
       version: 1,
@@ -118,6 +123,15 @@ function seedData() {
     },
     apiKey: 'sk-or-v1-dev-placeholder',
     fallbackApiKey: '',
+    blockedStats: {
+      daily: {
+        [dayKey(0)]: 3,
+        [dayKey(1)]: 5,
+        [dayKey(2)]: 2,
+        [dayKey(8)]: 7,
+        [dayKey(35)]: 4,
+      },
+    },
     decisionLog: [
       {
         timestamp: now - 2 * min,
@@ -256,9 +270,27 @@ async function handle(request, state) {
       return { message: `scrolled to ${target}${inner !== undefined ? ` (inner ${inner})` : ''}` };
     }
 
+    case 'color': {
+      const scheme = args[0];
+      if (scheme !== 'light' && scheme !== 'dark') {
+        throw new Error('color needs light or dark');
+      }
+      await page.emulateMedia({ colorScheme: scheme });
+      return { message: `color scheme ${scheme}` };
+    }
+
+    case 'viewport': {
+      const width = Number(args[0]);
+      const height = Number(args[1]);
+      if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+        throw new Error('viewport needs positive integer width and height');
+      }
+      await page.setViewportSize({ width, height });
+      return { message: `viewport ${width}x${height}` };
+    }
+
     case 'shot': {
-      fs.mkdirSync(SHOTS, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.mkdirSync(SHOTS, { recursive: true });      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const file = path.resolve(args[0] ?? path.join(SHOTS, `ui-${stamp}.png`));
       await page.screenshot({ path: file, fullPage });
       return { value: file };

@@ -166,7 +166,7 @@ npm run ui -- close
 
 The browser stays open between commands, so open panels, scroll position, and form values persist. Edit a `.tsx`/`.css` file and the next `shot` shows the reloaded page (edits trigger a full page reload, so transient React state resets). Add `--headed` to any command to watch. Default screenshots go under `/tmp/opencode/ui-<checkout-hash>/shots/`.
 
-The stub covers only `chrome.storage.local` (get/set/remove), `chrome.permissions.request`, and `chrome.runtime.sendMessage` (canned Preview result). Manifest/CSP, the service worker, and the content-script overlay are not exercised — load `dist/` for those. Details, fixtures, and gotchas are in `HANDOFF-ui-harness.md`.
+The stub covers `chrome.storage.local` (get/set/remove), `chrome.storage.onChanged`, `chrome.permissions.request`, and the `chrome.runtime` messages used by Preview and the popup, plus `openOptionsPage`. Manifest/CSP, the service worker, and the content-script overlay are not exercised — load `dist/` for those. Details, fixtures, and gotchas are in `HANDOFF-ui-harness.md`.
 
 ## Browser Support
 

@@ -9,6 +9,8 @@
  *   npm run ui -- click <selector>
  *   npm run ui -- fill <selector> <text>
  *   npm run ui -- scroll <px|selector> [innerPx]
+ *   npm run ui -- color <light|dark>
+ *   npm run ui -- viewport <width> <height>
  *   npm run ui -- shot [path] [--full]
  *   npm run ui -- eval <js>
  *   npm run ui -- seed
@@ -49,6 +51,8 @@ const USAGE = `Usage: npm run ui -- <command> [args] [--headed] [--full]
   fill <sel> <text>      replace an input's value
   scroll <px|selector>   scroll to Y, or an element into view
   scroll <selector> <px> scroll inside a scrollable element (e.g. #log-table)
+  color <light|dark>     emulate the OS color scheme
+  viewport <w> <h>       resize the page viewport
   shot [path]            screenshot (default ${TMP}/shots/...) [--full]
   eval <js>              evaluate JS in the page, print JSON
   seed                   seed realistic settings + log entries, then reload

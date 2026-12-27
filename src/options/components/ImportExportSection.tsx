@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import type { Settings } from '../../types';
 import { validateSettings } from '../../schema';
 import { ToastKind } from './Toast';
@@ -15,6 +15,7 @@ export function ImportExportSection({
   showToast,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const [pendingImport, setPendingImport] = useState<Settings | null>(null);
 
   const handleExport = () => {
     const blob = new Blob([JSON.stringify(settings, null, 2)], {
@@ -62,19 +63,20 @@ export function ImportExportSection({
         );
         return;
       }
-      if (
-        !confirm(
-          'This will replace all your current schedules and provider settings. Continue?',
-        )
-      )
-        return;
-      try {
-        await onImport(obj as Settings);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err), ToastKind.Error);
-      }
+      setPendingImport(obj as Settings);
     } finally {
       if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!pendingImport) return;
+    const imported = pendingImport;
+    setPendingImport(null);
+    try {
+      await onImport(imported);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), ToastKind.Error);
     }
   };
 
@@ -97,6 +99,17 @@ export function ImportExportSection({
           onChange={handleFileChange}
         />
       </div>
+      {pendingImport && (
+        <div role="alertdialog" aria-label="Confirm import" className="import-confirm">
+          <p>
+            This will replace all your current schedules and provider settings. Continue?
+          </p>
+          <div className="section-actions">
+            <button type="button" onClick={handleConfirmImport}>Confirm import</button>
+            <button type="button" onClick={() => setPendingImport(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

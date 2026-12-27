@@ -205,12 +205,6 @@ export function App() {
         throw new Error('Settings are still loading. Try importing again in a moment.');
       }
       const normalized = normalizeKeywordLists(imported);
-      if (isSaveBlocked(normalized, savedApiKey, savedFallbackApiKey)) {
-        const missing = missingRequiredKeys(normalized, savedApiKey, savedFallbackApiKey);
-        throw new Error(
-          `Cannot import: ${formatMissingKeyLabels(missing)} missing for the imported settings. Add and save the key first, or disable all schedules in the file.`,
-        );
-      }
       const permission = await requestProviderPermissions(normalized);
       if (permission.error) {
         throw new Error(permission.error);
@@ -225,7 +219,7 @@ export function App() {
         showToast('Settings imported and saved.', ToastKind.Success);
       }
     },
-    [savedSettings, savedApiKey, savedFallbackApiKey, showToast],
+    [savedSettings, showToast],
   );
 
   useEffect(() => {

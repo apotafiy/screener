@@ -766,6 +766,17 @@ button.primary:disabled {
   gap: 8px;
 }
 
+.import-confirm {
+  margin-top: 14px;
+}
+
+.import-confirm p {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 /* CSS-only switch built around a real checkbox input. */
 .switch-inline {
   display: flex;

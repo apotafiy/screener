@@ -1,4 +1,23 @@
-import type { CheckResponse, AnyRequest, ExtensionStatusResponse, FinalJudgement, Judgement, ProviderConfig, Schedule, Settings, VideoMetadata, TestCriteriaResponse, MetadataRequest, DescriptionRequest, PlayerMetadataRequest, MetadataScrapeResponse, DescriptionScrapeResponse, PlayerMetadataResponse, ScreenVideoResponse, NoulDecision } from '../types';
+import type {
+  CheckResponse,
+  AnyRequest,
+  ExtensionStatusResponse,
+  FinalJudgement,
+  Judgement,
+  ProviderConfig,
+  Schedule,
+  Settings,
+  VideoMetadata,
+  TestCriteriaResponse,
+  MetadataRequest,
+  DescriptionRequest,
+  PlayerMetadataRequest,
+  MetadataScrapeResponse,
+  DescriptionScrapeResponse,
+  PlayerMetadataResponse,
+  ScreenVideoResponse,
+  NoulDecision,
+} from '../types';
 import { EvaluationSource, MessageType, Strictness, Verdict, VerdictSource } from '../types';
 import { Semaphore } from '../semaphore';
 import { loadSettings, loadApiKey, loadFallbackApiKey } from '../storage';
@@ -13,12 +32,18 @@ import { criteriaHash, cacheGet, cachePut, findCached, preloadCache, type CacheH
 import { presetById } from '../defaults';
 import { judge } from '../ai/judge';
 import { isCloseCallBlock, verdictFromNouls } from '../ai/decisions';
-import { fallbackDecisions, finalizeJudgement, judgementFromCache } from '../outcome';
+import {
+  fallbackDecisions,
+  finalizeJudgement,
+  judgementFromCache,
+  judgementResponse,
+} from '../outcome';
 import { fetchMetadataFromWatchPage, prepareDescription } from '../youtube';
 import { appendLogs, buildLogEntries } from '../log';
 import { loadBlockedSummary, recordBlocked } from '../stats';
 import { addTempAllows, loadTempAllows, saveTempAllows, pruneTempAllows } from '../temp-allows';
 import { withLock } from '../mutex';
+import { handlePageActionMessage } from './page-actions';
 
 const FALLBACK_NOTICE_KEY = 'fallbackNotices';
 const BADGE_ALARM = 'badge-tick';
@@ -27,11 +52,18 @@ const BADGE_ALARM = 'badge-tick';
 // so cache hits do not pay for reading and parsing it.
 void preloadCache();
 
-const SCREEN_METADATA_CONCURRENCY = 4;
-const SCREEN_AI_CONCURRENCY = 3;
+enum MetadataSource {
+  Player = 'player',
+  Watch = 'watch',
+  Dom = 'DOM',
+  None = 'none',
+}
 
-const screenMetadataLimiter = new Semaphore(SCREEN_METADATA_CONCURRENCY);
-const screenAiLimiter = new Semaphore(SCREEN_AI_CONCURRENCY);
+const SCREENING_METADATA_CONCURRENCY = 4;
+const SCREENING_AI_CONCURRENCY = 3;
+
+const screeningMetadataLimiter = new Semaphore(SCREENING_METADATA_CONCURRENCY);
+const screeningAiLimiter = new Semaphore(SCREENING_AI_CONCURRENCY);
 
 // ---------------------------------------------------------------------------
 // temp allows (earned bypasses, scoped to a schedule window)
@@ -157,7 +189,7 @@ interface Evaluation {
 
 interface EvaluateOptions {
   source: EvaluationSource;
-  /** Feed surfaces must not scrape the search/feed page as if it were a video. */
+  /** Search surfaces must not scrape the results page as if it were a video. */
   shouldTabScrape?: boolean;
   metadataLimiter?: Semaphore;
   aiLimiter?: Semaphore;
@@ -221,7 +253,7 @@ async function decide(
 
   const apiKey = await loadApiKey();
   const fallbackKey = settings.fallbackProvider ? await loadFallbackApiKey() : '';
-  /** Runs the judge call behind the optional feed limiter. */
+  /** Runs the judge call behind the optional search-screening limiter. */
   const runJudge = () => judge(
     settings.provider, apiKey,
     settings.fallbackProvider, fallbackKey,
@@ -291,32 +323,32 @@ async function evaluate(
   const decisions: Judgement[] = [];
 
   let metadata: VideoMetadata | null = null;
-  let metadataSource: 'player' | 'watch' | 'DOM' | 'none' = 'none';
+  let metadataSource: MetadataSource = MetadataSource.None;
   /** Snapshots the current evaluation state. */
   const buildResult = (): Evaluation => ({ decisions, metadata });
 
-  // The metadata path is shared by live checks and feed screening. Feed
-  // surfaces disable the open-tab scrape because the tab is a feed, not a
-  // video page; a failed fetch there should fail open instead of using the
+  // The metadata path is shared by live checks and search screening. Search
+  // surfaces disable the open-tab scrape because the tab is a results page, not
+  // a video page; a failed fetch there should fail open instead of using the
   // wrong page's title/channel.
   const loadMetadata = async (): Promise<VideoMetadata | null> => {
     let loaded = await requestPlayerMetadataFromTab(tabId, videoId);
     if (loaded) {
-      metadataSource = 'player';
+      metadataSource = MetadataSource.Player;
     } else {
       console.warn(`Screener: player metadata unavailable for ${videoId}; using watch page`);
       loaded = await fetchMetadataFromWatchPage(videoId);
-      if (loaded) metadataSource = 'watch';
+      if (loaded) metadataSource = MetadataSource.Watch;
     }
 
     if (!loaded?.title && !loaded?.channel) {
       if (options.shouldTabScrape === false) {
-        console.warn(`Screener: feed metadata unavailable for ${videoId}`);
+        console.warn(`Screener: search metadata unavailable for ${videoId}`);
         return null;
       }
       console.warn(`Screener: watch page metadata unavailable for ${videoId}; scraping the open tab`);
       loaded = await scrapeTitleChannelFromTab(tabId);
-      if (loaded) metadataSource = 'DOM';
+      if (loaded) metadataSource = MetadataSource.Dom;
     }
     if (!loaded) return null;
 
@@ -354,8 +386,8 @@ async function evaluate(
 
     // cache — primary slot first, then the fallback slot when it differs.
     const hit = await findCached(videoId, primaryHash, fallbackHash);
-    // Watch checks can fill a missing description from the open tab. A feed
-    // check cannot, so do not let a thin feed entry skip a richer watch check.
+    // Watch checks can fill a missing description from the open tab. A search
+    // check cannot, so do not let a thin search entry skip a richer watch check.
     const canAddDescription = options.shouldTabScrape !== false;
     const deferredHit = hit && canAddDescription && hit.entry.thinMetadata !== false
       ? hit
@@ -376,7 +408,7 @@ async function evaluate(
     };
 
     // A thin primary entry must not shadow a richer fallback entry. The thin
-    // primary stays available to feed checks, which cannot add a description.
+    // primary stays available to search checks, which cannot add a description.
     if (deferredHit && !deferredHit.viaFallback && fallbackHash && fallbackHash !== primaryHash) {
       const fallbackHit = await cacheGet(videoId, fallbackHash);
       if (fallbackHit && fallbackHit.thinMetadata === false) {
@@ -528,6 +560,8 @@ async function updateBadge(): Promise<void> {
 chrome.runtime.onMessage.addListener((message: AnyRequest, sender, sendResponse) => {
   // Route on message type. sender.tab cannot distinguish content-script from
   // extension-page messages, since an options_page opens in a real tab.
+  const pageAction = handlePageActionMessage(message, sender, sendResponse);
+  if (pageAction !== null) return pageAction;
   if (message.type === MessageType.Check) {
     const tabId = sender.tab?.id;
     if (tabId === undefined) return false;
@@ -539,16 +573,16 @@ chrome.runtime.onMessage.addListener((message: AnyRequest, sender, sendResponse)
   if (message.type === MessageType.ScreenVideo) {
     const tabId = sender.tab?.id;
     if (tabId === undefined) return false;
-    handleFeedVideo(message.videoId, tabId, message.surface)
+    handleSearchScreening(message.videoId, tabId, message.surface)
       .then(sendResponse)
       .catch((e) => {
-        console.error('Screener: unexpected feed screening failure', e);
-        sendResponse({
-          type: MessageType.ScreenVideoResult,
-          videoId: message.videoId,
-          verdict: Verdict.Allow,
-          source: VerdictSource.Error,
-        });
+        console.error('Screener: unexpected search screening failure', e);
+        sendResponse(
+          judgementResponse(MessageType.ScreenVideoResult, message.videoId, {
+            verdict: Verdict.Allow,
+            source: VerdictSource.Error,
+          }),
+        );
       });
     return true;
   }
@@ -583,15 +617,11 @@ chrome.runtime.onMessage.addListener((message: AnyRequest, sender, sendResponse)
 
 /** Builds a fail-open response for an unexpected check error. */
 function failOpenResponse(videoId: string, e: unknown): CheckResponse {
-  return {
-    type: MessageType.CheckResult,
-    videoId,
+  return judgementResponse(MessageType.CheckResult, videoId, {
     verdict: Verdict.Allow,
     source: VerdictSource.Error,
     error: e instanceof Error ? e.message : String(e),
-    warning: undefined,
-    viaFallback: undefined,
-  };
+  });
 }
 
 /**
@@ -675,50 +705,41 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
   }
 
   return {
-    type: MessageType.CheckResult,
-    videoId,
+    ...judgementResponse(MessageType.CheckResult, videoId, final),
     canBypass,
     ...(bypassOverride ? { bypassOverride: true } : {}),
-    ...final,
   };
 }
 
 /**
- * Screens one feed card. Feed audit logging and blocked stats are deferred
- * until the search-feed UI work resumes.
+ * Screens one search card. Audit logging and blocked stats for search
+ * screening are deferred (SCREENER-30).
  */
-async function handleFeedVideo(
+async function handleSearchScreening(
   videoId: string,
   tabId: number,
   surface: EvaluationSource,
 ): Promise<ScreenVideoResponse> {
-  // TODO: log feed decisions and count feed blocks when search-feed work resumes.
+  // TODO: log search decisions and count search blocks (SCREENER-30).
   try {
     const settings = await loadSettings();
     const result = await evaluate(videoId, tabId, settings, {
       source: surface,
       shouldTabScrape: false,
-      metadataLimiter: screenMetadataLimiter,
-      aiLimiter: screenAiLimiter,
+      metadataLimiter: screeningMetadataLimiter,
+      aiLimiter: screeningAiLimiter,
     });
     const final = finalizeJudgement(result.decisions);
     console.info(
       `Screener: [${surface}] ${videoLabel(videoId, result.metadata?.title)} final=${final.verdict} (${final.source})`,
     );
-    return {
-      type: MessageType.ScreenVideoResult,
-      videoId,
-      verdict: final.verdict,
-      source: final.source,
-      ...(final.lowConfidence ? { lowConfidence: true } : {}),
-    };
+    return judgementResponse(MessageType.ScreenVideoResult, videoId, final);
   } catch (e) {
     console.error(`Screener: [${surface}] ${videoId} screening failed`, e);
     return {
       type: MessageType.ScreenVideoResult,
       videoId,
-      verdict: Verdict.Allow,
-      source: VerdictSource.Error,
+      judgement: { verdict: Verdict.Allow, source: VerdictSource.Error },
     };
   }
 }

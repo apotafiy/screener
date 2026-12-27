@@ -1,4 +1,5 @@
 import type { VideoMetadata } from './types';
+import { innertubeContext } from './innertube';
 
 /** Maximum description characters sent to the decision model. */
 export const DESCRIPTION_MAX_CHARS = 1000;
@@ -32,12 +33,9 @@ export function prepareDescription(description: string): string {
   return cleanDescription(description).slice(0, DESCRIPTION_MAX_CHARS);
 }
 
-// Any plausible WEB client version is accepted by the unauthenticated player
-// endpoint; this is metadata-only. Bump it if YouTube starts rejecting it.
-// TODO: avoid hardcoding this. Prefer the live `ytcfg` client context from the
-// page (main-world access or parsed ytcfg script text), cache it per origin,
-// and keep this constant only as a fallback.
-const INNERTUBE_CLIENT_VERSION = '2.20260101.00.00';
+// TODO: avoid hardcoding the client version. Prefer the live `ytcfg` client
+// context from the page (main-world access or parsed ytcfg script text), cache
+// it per origin, and keep the shared constant only as a fallback.
 const PLAYER_TIMEOUT_MS = 2500;
 const WATCH_TIMEOUT_MS = 4000;
 
@@ -264,17 +262,7 @@ async function fetchInnertubePlayer(
     const res = await fetch(new URL('/youtubei/v1/player', origin).toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        context: {
-          client: {
-            clientName: 'WEB',
-            clientVersion: INNERTUBE_CLIENT_VERSION,
-            hl: 'en',
-            gl: 'US',
-          },
-        },
-        videoId,
-      }),
+      body: JSON.stringify({ context: innertubeContext(), videoId }),
       signal: ctrl.signal,
     });
     if (!res.ok) {

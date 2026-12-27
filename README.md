@@ -132,10 +132,13 @@ src/
     judge.ts      # Adapter dispatch, timeout, retry/backoff, fallback logic
   background/
     service-worker.ts   # Full decision pipeline, message routing, badge, alarms
+    page-actions.ts   # Main-world page-action injection, validation, routing
   content/
-    index.ts      # Single IIFE entry: gate + feed filter
+    index.ts      # Single IIFE entry: gate + search results UI
     gate.ts       # Overlay, playback suppression, SPA nav, countdown
-    feed.ts       # Search result screening, queue, hidden pending cards
+    search-ui.ts  # Search results controller, mount/lifecycle, screening queue
+    search-cards.ts # Search results view, cards, menu, SearchViewActions seam
+  search.ts       # Search fetch + parser for results and menu actions
   options/
     main.tsx      # React entry point
     App.tsx       # Top-level component, state management
@@ -145,7 +148,7 @@ src/
     App.tsx       # Status display and blocked-today count
   public/
     gate.css      # Gate overlay styles (copied verbatim to dist/)
-    feed.css      # Search feed pending/blocked styles
+    search-ui.css # Search results UI styles (shadow-root tokens and layout)
 ```
 
 ## Build

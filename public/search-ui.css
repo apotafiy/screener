@@ -1,0 +1,298 @@
+/* Search results UI, injected into a shadow root so YouTube's styles do not
+   leak in and ours do not leak out.
+
+   Theme contract:
+   - Every --sr-* token is resolved once per theme, below.
+   - A token whose value starts with var(--yt-spec-*) is YouTube's own value,
+     inherited across the shadow boundary. Its literal fallback is only used if
+     YouTube removes or renames that token.
+   - A token whose value is a literal color/shadow is ours, used only where
+     YouTube exposes no stable token for that surface (menu, badge, shadow).
+   Component rules below use only --sr-* tokens, never raw theme colors. */
+
+:host {
+  display: block;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.sr-root {
+  /* YouTube tokens */
+  --sr-text: var(--yt-spec-text-primary, #0f0f0f);
+  --sr-text-secondary: var(--yt-spec-text-secondary, #606060);
+  --sr-text-disabled: var(--yt-spec-text-disabled, #909090);
+  --sr-chip-bg: var(--yt-spec-badge-chip-background, rgba(0, 0, 0, 0.06));
+  --sr-border: var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.1));
+  --sr-thumb-bg: var(--yt-spec-badge-chip-background, rgba(0, 0, 0, 0.08));
+
+  /* Our values: surfaces fall back to YouTube's background tokens first */
+  --sr-surface: var(--yt-spec-raised-background, var(--yt-spec-base-background, #fff));
+  --sr-menu-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+  --sr-badge-bg: rgba(0, 0, 0, 0.8);
+  --sr-badge-text: #fff;
+
+  padding: 0 0 24px;
+  color: var(--sr-text);
+  font-family: Roboto, Arial, sans-serif;
+}
+
+/* YouTube sets this attribute on <html>, outside the shadow root. */
+:host-context(html[dark]) .sr-root {
+  /* YouTube tokens, with dark fallbacks in case a token disappears */
+  --sr-text: var(--yt-spec-text-primary, #f1f1f1);
+  --sr-text-secondary: var(--yt-spec-text-secondary, #aaaaaa);
+  --sr-text-disabled: var(--yt-spec-text-disabled, #717171);
+  --sr-chip-bg: var(--yt-spec-badge-chip-background, rgba(255, 255, 255, 0.08));
+  --sr-border: var(--yt-spec-10-percent-layer, rgba(255, 255, 255, 0.15));
+  --sr-thumb-bg: var(--yt-spec-badge-chip-background, rgba(255, 255, 255, 0.08));
+
+  /* Our values */
+  --sr-surface: var(--yt-spec-raised-background, var(--yt-spec-base-background, #212121));
+  --sr-menu-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+}
+
+.sr-result-category {
+  margin: 0 0 20px;
+}
+
+.sr-category-heading {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+  margin: 0 0 8px;
+}
+
+.sr-card-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.sr-card {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.sr-card:hover {
+  background: var(--sr-chip-bg);
+}
+
+.sr-card-link {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.sr-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 168px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--sr-thumb-bg);
+}
+
+.sr-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sr-thumb--short {
+  width: 90px;
+  aspect-ratio: 9 / 16;
+}
+
+.sr-thumb--channel {
+  width: 48px;
+  height: 48px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+
+.sr-thumb-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--sr-badge-bg);
+  color: var(--sr-badge-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.sr-meta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 36px;
+}
+
+.sr-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.sr-sub {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--sr-text-secondary);
+}
+
+.sr-channel-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sr-channel-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.sr-card-menu-area {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.sr-menu-button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--sr-text);
+  font-size: 20px;
+  line-height: 32px;
+  cursor: pointer;
+}
+
+.sr-menu-button:hover {
+  background: var(--sr-chip-bg);
+}
+
+.sr-menu {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  z-index: 10;
+  min-width: 220px;
+  padding: 6px 0;
+  border: 1px solid var(--sr-border);
+  border-radius: 12px;
+  background: var(--sr-surface);
+  box-shadow: var(--sr-menu-shadow);
+}
+
+.sr-menu-item {
+  display: block;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sr-menu-item:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--sr-chip-bg);
+}
+
+.sr-menu-item:disabled,
+.sr-menu-item[aria-disabled="true"] {
+  color: var(--sr-text-disabled);
+  cursor: default;
+}
+
+.sr-status-message,
+.sr-inline-note {
+  padding: 4px 0;
+  font-size: 14px;
+  color: var(--sr-text-secondary);
+}
+
+.sr-notice-toast {
+  /* Fixed to the viewport so feedback is visible regardless of scroll
+     position; sticky failed inside YouTube's primary-column ancestors. */
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 2147483647;
+  width: fit-content;
+  max-width: min(90vw, 480px);
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border: 1px solid var(--sr-border);
+  border-radius: 18px;
+  background: var(--sr-surface);
+  box-shadow: var(--sr-menu-shadow);
+  color: var(--sr-text);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.sr-error-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.sr-load-more-button {
+  border: 1px solid var(--sr-border);
+  border-radius: 18px;
+  background: var(--sr-chip-bg);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 8px 16px;
+}
+
+.sr-load-more-button:hover:not(:disabled) {
+  background: var(--sr-border);
+}
+
+.sr-load-more-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.sr-auto-load-sentinel {
+  height: 1px;
+}
+
+[hidden] {
+  display: none !important;
+}

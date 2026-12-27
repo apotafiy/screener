@@ -1,6 +1,16 @@
 import type { CacheEntry, FinalJudgement, Judgement, Schedule, Strictness } from './types';
-import { Verdict, VerdictSource } from './types';
+import { MessageType, Verdict, VerdictSource } from './types';
+import type { JudgementResponse } from './types';
 import { isCloseCallBlock, verdictFromNouls } from './ai/decisions';
+
+/** Wraps a final judgement in the shared service-worker response envelope. */
+export function judgementResponse<T extends MessageType>(
+  type: T,
+  videoId: string,
+  judgement: FinalJudgement,
+): JudgementResponse<T> {
+  return { type, videoId, judgement };
+}
 
 /** Projects a cache hit into a per-schedule decision. */
 export function judgementFromCache(

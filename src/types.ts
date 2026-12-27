@@ -12,6 +12,11 @@ export enum PresetId {
 export enum MessageType {
   Check = 'CHECK',
   ScreenVideo = 'SCREEN_VIDEO',
+  QueueVideo = 'QUEUE_VIDEO',
+  DownloadVideo = 'DOWNLOAD_VIDEO',
+  SendFeedback = 'SEND_FEEDBACK',
+  ReportVideo = 'REPORT_VIDEO',
+  ShareVideo = 'SHARE_VIDEO',
   ScrapeMetadata = 'SCRAPE_METADATA',
   ScrapeDescription = 'SCRAPE_DESCRIPTION',
   PlayerMetadata = 'PLAYER_METADATA',
@@ -21,6 +26,11 @@ export enum MessageType {
   TestCriteria = 'TEST_CRITERIA',
   CheckResult = 'CHECK_RESULT',
   ScreenVideoResult = 'SCREEN_VIDEO_RESULT',
+  QueueVideoResult = 'QUEUE_VIDEO_RESULT',
+  DownloadVideoResult = 'DOWNLOAD_VIDEO_RESULT',
+  SendFeedbackResult = 'SEND_FEEDBACK_RESULT',
+  ReportVideoResult = 'REPORT_VIDEO_RESULT',
+  ShareVideoResult = 'SHARE_VIDEO_RESULT',
   ExtensionStatusResult = 'EXTENSION_STATUS_RESULT',
   ScrapeResult = 'SCRAPE_RESULT',
   DescriptionResult = 'DESCRIPTION_RESULT',
@@ -151,6 +161,20 @@ export interface FinalJudgement {
   lowConfidence?: boolean;
 }
 
+/** Shared shape for service-worker responses carrying a final judgement. */
+export interface JudgementResponse<T extends MessageType = MessageType> {
+  type: T;
+  videoId: string;
+  judgement: FinalJudgement;
+}
+
+/** Shared shape for page-action responses that report success or failure. */
+export interface ActionResultResponse<T extends MessageType = MessageType> {
+  type: T;
+  ok: boolean;
+  reason?: string;
+}
+
 export interface CacheEntry {
   videoId: string;
   criteriaHash: string;
@@ -204,6 +228,71 @@ export type ScreenVideoRequest = {
   videoId: string;
   surface: EvaluationSource;
 };
+/**
+ * Content script -> service worker: run YouTube's own add-to-queue command in
+ * the page's main world. The command is the exact `addToPlaylistCommand` action
+ * from the search response, including its playback configuration.
+ */
+export type QueueVideoRequest = {
+  type: MessageType.QueueVideo;
+  videoId: string;
+  command: unknown;
+};
+
+/** Result of running the add-to-queue page action. */
+export type QueueVideoResponse = ActionResultResponse<MessageType.QueueVideoResult>;
+
+/**
+ * Content script -> service worker: run YouTube's own download action for a
+ * video. The endpoint is the exact `serviceEndpoint` from the search response.
+ */
+export type DownloadVideoRequest = {
+  type: MessageType.DownloadVideo;
+  videoId: string;
+  endpoint: unknown;
+};
+
+/** Result of running the download page action. */
+export type DownloadVideoResponse = ActionResultResponse<MessageType.DownloadVideoResult>;
+
+/**
+ * Content script -> service worker: open YouTube's feedback flow for a Short.
+ */
+export type SendFeedbackRequest = {
+  type: MessageType.SendFeedback;
+  videoId: string;
+  command: unknown;
+};
+
+/** Result of opening the feedback flow. */
+export type SendFeedbackResponse = ActionResultResponse<MessageType.SendFeedbackResult>;
+
+/**
+ * Content script -> service worker: open YouTube's abuse-report panel for a
+ * video. The endpoint is fetched on demand from watch data.
+ */
+export type ReportVideoRequest = {
+  type: MessageType.ReportVideo;
+  videoId: string;
+  endpoint: unknown;
+};
+
+/** Result of opening the report panel. */
+export type ReportVideoResponse = ActionResultResponse<MessageType.ReportVideoResult>;
+
+/**
+ * Content script -> service worker: open YouTube's native share panel for a
+ * video using the exact serviceEndpoint from the search response.
+ */
+export type ShareVideoRequest = {
+  type: MessageType.ShareVideo;
+  videoId: string;
+  endpoint: unknown;
+};
+
+/** Result of opening the share panel. */
+export type ShareVideoResponse = ActionResultResponse<MessageType.ShareVideoResult>;
+
 export type MetadataRequest = { type: MessageType.ScrapeMetadata };
 export type DescriptionRequest = { type: MessageType.ScrapeDescription };
 /** Service worker -> content script: fetch player metadata from the page origin. */
@@ -225,7 +314,15 @@ export type TestCriteriaRequest = {
 };
 
 /** Messages sent from the content script (require sender.tab.id). */
-export type TabRequest = CheckRequest | ScreenVideoRequest | TempBypassRequest;
+export type TabRequest =
+  | CheckRequest
+  | ScreenVideoRequest
+  | QueueVideoRequest
+  | DownloadVideoRequest
+  | SendFeedbackRequest
+  | ReportVideoRequest
+  | ShareVideoRequest
+  | TempBypassRequest;
 
 /** Messages sent from extension pages (options/popup). */
 export type ExtensionRequest = ExtensionStatusRequest | TestCriteriaRequest;
@@ -233,32 +330,17 @@ export type ExtensionRequest = ExtensionStatusRequest | TestCriteriaRequest;
 /** Valid from either context. */
 export type AnyRequest = TabRequest | ExtensionRequest | PingRequest;
 
-export interface CheckResponse extends FinalJudgement {
-  type: MessageType.CheckResult;
-  videoId: string;
+/** Watch-page check result, including bypass eligibility for the overlay. */
+export type CheckResponse = JudgementResponse<MessageType.CheckResult> & {
   /** Whether the block overlay should offer the "Watch anyway" bypass. */
   canBypass?: boolean;
   /** True when the bypass is offered despite the global setting, for a close call. */
   bypassOverride?: boolean;
-}
+};
 
-export interface ScreenVideoResponse {
-  type: MessageType.ScreenVideoResult;
-  videoId: string;
-  verdict: Verdict;
-  source: VerdictSource;
-  /** Close-call blocks stay visible in the feed. */
-  lowConfidence?: boolean;
-}
+/** Feed-card screening result; carries the full final judgement. */
+export type ScreenVideoResponse = JudgementResponse<MessageType.ScreenVideoResult>;
 
-/** One feed card while its verdict is pending. */
-export interface CardState {
-  card: HTMLElement;
-  videoId: string;
-  screenRunId: number;
-  nearViewport: boolean;
-  resolved: boolean;
-}
 
 export interface ActiveScheduleStatus {
   id: string;

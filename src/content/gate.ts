@@ -1,7 +1,15 @@
 // Screener gate — content script injected at document_start on YouTube.
 //
 // NOTE: styles live in public/gate.css.
-import type { CheckRequest, CheckResponse, TempBypassRequest, TempBypassResponse, ContentRequest, PlayerMetadataResponse, VideoMetadata } from '../types';
+import type {
+  CheckRequest,
+  CheckResponse,
+  TempBypassRequest,
+  TempBypassResponse,
+  ContentRequest,
+  PlayerMetadataResponse,
+  VideoMetadata,
+} from '../types';
 import { MessageType, Verdict } from '../types';
 import { fetchMetadataFromPlayer } from '../youtube';
 
@@ -410,7 +418,6 @@ enum OverlayKind {
    * alone. If the browser refuses to exit and the fullscreen host cannot hold
    * a child overlay, there is no DOM overlay to show.
    */
-  /** Exits fullscreen only if the current video still matches. */
   async function leaveFullscreenForOverlay(videoId: string): Promise<boolean> {
     if (!document.fullscreenElement) return true;
     if (getVideoId() !== videoId) return false;
@@ -457,11 +464,17 @@ enum OverlayKind {
       settled = true;
       clearTimeout(graceTimer);
       if (currentCheckVideoId !== videoId) return;
-      if (res.type !== MessageType.CheckResult) return;
+      if (res.type !== MessageType.CheckResult) {
+        // Unexpected response shape: fail open instead of leaving the checking
+        // overlay / playback suppression stranded.
+        destroyOverlay();
+        return;
+      }
+      const { judgement } = res;
 
       // Clean allow: no overlay, no fullscreen exit.
-      if (!res.error && res.verdict === Verdict.Allow) {
-        if (res.warning) showToast(res.warning);
+      if (!judgement.error && judgement.verdict === Verdict.Allow) {
+        if (judgement.warning) showToast(judgement.warning);
         destroyOverlay();
         return;
       }
@@ -470,12 +483,17 @@ enum OverlayKind {
       suppressPlayback();
       const stillCurrent = await leaveFullscreenForOverlay(videoId);
       if (!stillCurrent || currentCheckVideoId !== videoId) return;
-      if (res.warning) showToast(res.warning);
+      if (judgement.warning) showToast(judgement.warning);
 
-      if (res.error) {
-        showError(res.error, `${res.scheduleName ?? 'unknown'} / ${res.source}`);
+      if (judgement.error) {
+        showError(judgement.error, `${judgement.scheduleName ?? 'unknown'} / ${judgement.source}`);
       } else {
-        showBlocked(res.reason, res.scheduleName ?? 'Unknown', res.canBypass, res.bypassOverride);
+        showBlocked(
+          judgement.reason,
+          judgement.scheduleName ?? 'Unknown',
+          res.canBypass,
+          res.bypassOverride,
+        );
       }
     } catch (_e) {
       settled = true;

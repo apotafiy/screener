@@ -39,10 +39,11 @@ export async function requestProviderPermissions(
     try {
       const granted = await chrome.permissions.request({ origins: [pattern] });
       if (!granted) denied.push({ pattern, label });
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
       return {
         denied,
-        error: `Could not request permission for ${label} (${pattern}). Check the Base URL is a valid http(s) URL.`,
+        error: `Could not request permission for ${label} (${pattern}): ${detail}`,
       };
     }
   }
@@ -50,5 +51,5 @@ export async function requestProviderPermissions(
 }
 
 export function deniedPermissionMessage({ label, pattern }: PermissionDenial): string {
-  return `Permission for ${label} (${pattern}) was denied — AI checks will fail until it's granted.`;
+  return `Permission for ${label} (${pattern}) was not granted — AI checks will fail until it's granted.`;
 }

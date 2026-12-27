@@ -177,6 +177,21 @@ export function searchItemKey(item: SearchItem): string {
   return `video:${item.videoId}`;
 }
 
+/** Keeps only items not seen in this UI run and marks them as seen. */
+export function takeUnseenSearchItems(
+  items: readonly SearchItem[],
+  seen: Set<string>,
+): SearchItem[] {
+  const unseen: SearchItem[] = [];
+  for (const item of items) {
+    const key = searchItemKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unseen.push(item);
+  }
+  return unseen;
+}
+
 /** Parses a page-1 or continuation search response into result items. */
 export function parseSearchResponse(data: unknown): SearchPage {
   const items: SearchItem[] = [];

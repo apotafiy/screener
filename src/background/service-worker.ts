@@ -39,11 +39,12 @@ import {
   judgementResponse,
 } from '../outcome';
 import { fetchMetadataFromWatchPage, prepareDescription } from '../youtube';
-import { appendLogs, buildLogEntries } from '../log';
 import { loadBlockedSummary, recordBlocked } from '../stats';
 import { addTempAllows, loadTempAllows, saveTempAllows, pruneTempAllows } from '../temp-allows';
 import { withLock } from '../mutex';
 import { handlePageActionMessage } from './page-actions';
+import { recordScreeningAudit, shouldCountSearchBlock } from './screening-audit';
+import { parseEvaluationSurface } from '../evaluation-surface';
 
 const FALLBACK_NOTICE_KEY = 'fallbackNotices';
 const BADGE_ALARM = 'badge-tick';
@@ -517,26 +518,6 @@ async function recordBlockedDecision(final: FinalJudgement): Promise<void> {
   if (final.verdict === Verdict.Block) await recordBlocked();
 }
 
-/** Writes one check's per-schedule decisions to the audit log. */
-async function recordAuditLog(
-  videoId: string,
-  surface: EvaluationSource,
-  final: FinalJudgement,
-  decisions: Judgement[],
-  meta: VideoMetadata | null,
-  strictness?: Strictness,
-): Promise<void> {
-  if (final.source === VerdictSource.Dormant) return; // off-schedule: not logged
-  await appendLogs(buildLogEntries({
-    timestamp: Date.now(),
-    videoId,
-    title: meta?.title ?? videoId,
-    surface,
-    decisions,
-    strictness,
-  }));
-}
-
 // ---------------------------------------------------------------------------
 // badge
 // ---------------------------------------------------------------------------
@@ -573,7 +554,8 @@ chrome.runtime.onMessage.addListener((message: AnyRequest, sender, sendResponse)
   if (message.type === MessageType.ScreenVideo) {
     const tabId = sender.tab?.id;
     if (tabId === undefined) return false;
-    handleSearchScreening(message.videoId, tabId, message.surface)
+    const surface = parseEvaluationSurface(message.surface, EvaluationSource.Search);
+    handleSearchScreening(message.videoId, tabId, surface)
       .then(sendResponse)
       .catch((e) => {
         console.error('Screener: unexpected search screening failure', e);
@@ -694,7 +676,14 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
 
   // Bookkeeping must never prevent the response from being sent.
   try {
-    await recordAuditLog(videoId, EvaluationSource.Watch, final, decisions, meta, strictness);
+    await recordScreeningAudit({
+      videoId,
+      surface: EvaluationSource.Watch,
+      final,
+      decisions,
+      metadata: meta,
+      strictness,
+    });
   } catch (e) {
     console.warn('Screener: failed to record decision log', e);
   }
@@ -711,18 +700,15 @@ async function handleWatchCheck(videoId: string, tabId: number): Promise<CheckRe
   };
 }
 
-/**
- * Screens one search card. Audit logging and blocked stats for search
- * screening are deferred (SCREENER-30).
- */
+/** Screens one search card and records its outcome. */
 async function handleSearchScreening(
   videoId: string,
   tabId: number,
   surface: EvaluationSource,
 ): Promise<ScreenVideoResponse> {
-  // TODO: log search decisions and count search blocks (SCREENER-30).
   try {
     const settings = await loadSettings();
+    const strictness = settings.strictness ?? Strictness.Medium;
     const result = await evaluate(videoId, tabId, settings, {
       source: surface,
       shouldTabScrape: false,
@@ -733,9 +719,38 @@ async function handleSearchScreening(
     console.info(
       `Screener: [${surface}] ${videoLabel(videoId, result.metadata?.title)} final=${final.verdict} (${final.source})`,
     );
+    try {
+      await recordScreeningAudit({
+        videoId,
+        surface,
+        final,
+        decisions: result.decisions,
+        metadata: result.metadata,
+        strictness,
+      });
+    } catch (e) {
+      console.warn('Screener: failed to record decision log', e);
+    }
+    try {
+      if (shouldCountSearchBlock(final)) await recordBlocked();
+    } catch (e) {
+      console.warn('Screener: failed to record blocked stat', e);
+    }
     return judgementResponse(MessageType.ScreenVideoResult, videoId, final);
   } catch (e) {
     console.error(`Screener: [${surface}] ${videoId} screening failed`, e);
+    try {
+      const error = e instanceof Error ? e.message : String(e);
+      await recordScreeningAudit({
+        videoId,
+        surface,
+        final: { verdict: Verdict.Allow, source: VerdictSource.Error },
+        decisions: [{ verdict: Verdict.Allow, source: VerdictSource.Error, error }],
+        metadata: null,
+      });
+    } catch (logError) {
+      console.warn('Screener: failed to record decision log', logError);
+    }
     return {
       type: MessageType.ScreenVideoResult,
       videoId,

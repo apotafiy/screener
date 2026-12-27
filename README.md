@@ -64,11 +64,11 @@ The result shows verdict, source, and latency — plus the calibrated probabilit
 
 ### Decision log
 
-Every watch decision is recorded (last 1000 entries) with timestamp, video id, title, surface (`watch`, `search`, `trending`, or `subscriptions`), schedule name, strictness level, verdict, source (`keyword`/`ai`/`cache`/`error`/`empty`/`bypass`), and details — the matched keyword, the error text, or the calibrated match percentages (for example, `80% match on block criteria. 24% match on allow criteria.`) for AI and cache verdicts. Close-call blocks are tagged. A stacked check writes one row per schedule, including cache hits and bypassed schedules. Feed decisions are not logged yet; that work resumes with the search-feed UI. The search query is never stored. Preview/test checks are not logged. Clear it from Options.
+Every watch decision is recorded (last 1000 entries) with timestamp, video id, title, surface (`watch`, `search`, `trending`, or `subscriptions`), schedule name, strictness level, verdict, source (`keyword`/`ai`/`cache`/`error`/`empty`/`bypass`), and details — the matched keyword, the error text, or the calibrated match percentages (for example, `80% match on block criteria. 24% match on allow criteria.`) for AI and cache verdicts. Close-call blocks are tagged. A stacked check writes one row per schedule, including cache hits and bypassed schedules. Search-result and Shorts card decisions are logged too. The search query is never stored. Preview/test checks are not logged. Clear it from Options.
 
 ### Blocked stats
 
-The popup shows **Videos Blocked Today**. Options shows blocked today, this week (from Monday), this month, and all time. Counts include watch-page blocks, including cache, keyword, AI, and close-call blocks. Daily counts are retained locally, so today's count resets at local midnight while older days remain for the week, month, and all-time totals. Search-result and Shorts blocks are not counted yet; that work resumes with the search-feed UI.
+The popup shows **Videos Blocked Today**. Options shows blocked today, this week (from Monday), this month, and all time. Counts include watch-page blocks, including cache, keyword, AI, and close-call blocks, plus search-result and Shorts cards hidden by the search filter. Daily counts are retained locally, so today's count resets at local midnight while older days remain for the week, month, and all-time totals.
 
 ### Decision cache
 
@@ -189,7 +189,7 @@ The stub covers `chrome.storage.local` (get/set/remove), `chrome.storage.onChang
 
 **Nothing happens on YouTube?** Check the service worker console (click "service worker" on the extension card in `chrome://extensions`). Verify a schedule is enabled and the current time falls within it.
 
-**"Videos Blocked Today" shows 0?** The popup reads stored local counts. A count appears after a completed watch-page block. Search-feed blocks are not counted yet. Today's count resets at local midnight, while older days remain for the week, month, and all-time totals.
+**"Videos Blocked Today" shows 0?** The popup reads stored local counts. A count appears after a completed watch-page block or a search card hidden by the filter. Today's count resets at local midnight, while older days remain for the week, month, and all-time totals.
 
 **API calls failing?** The error overlay appears on the video. Check your API key and model name in Options → Provider. Make sure you granted host permission when prompted on the first Save (check `chrome://extensions` → Screener → Details → "Has access to sites"). Use the Mock preset to verify the pipeline without an API key.
 

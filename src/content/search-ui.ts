@@ -43,7 +43,7 @@ import type {
   SearchShort,
   SearchVideo,
 } from '../search';
-import { fetchSearchPage, searchItemKey } from '../search';
+import { fetchSearchPage, searchItemKey, takeUnseenSearchItems } from '../search';
 import { SaveToWatchLaterResult, saveToWatchLater } from '../actions';
 import { fetchReportEndpoint } from '../report';
 import { el } from './dom';
@@ -682,13 +682,9 @@ async function loadMorePage(): Promise<void> {
 function appendSearchPage(page: SearchPage): number {
   if (!searchRunState) return 0;
 
-  let added = 0;
-  for (const item of page.items) {
-    const key = searchItemKey(item);
-    if (searchRunState.seenItemKeys.has(key)) continue;
-    searchRunState.seenItemKeys.add(key);
-    added += 1;
-
+  const freshItems = takeUnseenSearchItems(page.items, searchRunState.seenItemKeys);
+  const added = freshItems.length;
+  for (const item of freshItems) {
     if (item.kind === 'channel') {
       renderChannel(item);
       continue;

@@ -3,6 +3,7 @@ import {
   SearchFetchError,
   fetchSearchPage,
   parseSearchResponse,
+  takeUnseenSearchItems,
   type SearchItem,
 } from './search';
 import { getVisitorData } from './innertube';
@@ -665,6 +666,30 @@ describe('parseSearchResponse', () => {
     const page = parseSearchResponse(data);
     expect(page.items).toHaveLength(1);
     expect(page.items[0]?.kind).toBe('video');
+  });
+
+  it('queues a repeated video only once across pages', () => {
+    const video: SearchItem = {
+      kind: 'video',
+      videoId: 'jjjjjjjjjjj',
+      title: 'Repeated',
+      channel: 'ChanJ',
+    };
+    const short: SearchItem = {
+      kind: 'short',
+      videoId: 'jjjjjjjjjjj',
+      title: 'Repeated',
+    };
+    const other: SearchItem = {
+      kind: 'video',
+      videoId: 'kkkkkkkkkkk',
+      title: 'Other',
+      channel: 'ChanK',
+    };
+    const seen = new Set<string>();
+
+    expect(takeUnseenSearchItems([video], seen)).toEqual([video]);
+    expect(takeUnseenSearchItems([short, other], seen)).toEqual([other]);
   });
 
   it('records unknown renderer-shaped modules for drift detection', () => {

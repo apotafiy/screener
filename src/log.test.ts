@@ -1,26 +1,17 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LogEntry } from './types';
 import { EvaluationSource, Strictness, Verdict, VerdictSource } from './types';
 import { appendLogs, buildLogEntries, clearLog, loadLog } from './log';
+import { stubLocalStorage } from './test-utils';
 
-const store = new Map<string, unknown>();
+let storage: ReturnType<typeof stubLocalStorage>;
+
 beforeEach(() => {
-  store.clear();
-  vi.stubGlobal('chrome', {
-    storage: {
-      local: {
-        async get(key: string) {
-          return { [key]: store.get(key) };
-        },
-        async set(obj: Record<string, unknown>) {
-          for (const [k, v] of Object.entries(obj)) store.set(k, v);
-        },
-        async remove(key: string) {
-          store.delete(key);
-        },
-      },
-    },
-  });
+  storage = stubLocalStorage();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 function entry(i: number): LogEntry {
@@ -71,8 +62,7 @@ describe('buildLogEntries', () => {
     });
 
     expect(entries).toHaveLength(3);
-    expect(entries.map((e) => e.timestamp)).toEqual([123, 123, 123]);
-    expect(entries[0]).toMatchObject({
+    expect(entries[0]).toEqual({
       timestamp: 123,
       videoId: 'v1',
       title: 'A video',
@@ -98,9 +88,6 @@ describe('buildLogEntries', () => {
       source: VerdictSource.Error,
       error: 'timed out',
     });
-  });
-
-  it('returns no rows for no decisions', () => {
     expect(buildLogEntries({
       timestamp: 1,
       videoId: 'v1',
@@ -112,25 +99,19 @@ describe('buildLogEntries', () => {
 });
 
 describe('appendLogs', () => {
-  it('appends a batch in order', async () => {
+  it('appends batches in order and keeps existing rows', async () => {
     await appendLogs([entry(1), entry(2)]);
-    expect((await loadLog()).map((e) => e.videoId)).toEqual(['v1', 'v2']);
-  });
-
-  it('keeps existing rows', async () => {
-    await appendLogs([entry(1)]);
-    await appendLogs([entry(2)]);
-    expect((await loadLog()).map((e) => e.videoId)).toEqual(['v1', 'v2']);
+    await appendLogs([entry(3)]);
+    expect((await loadLog()).map((e) => e.videoId)).toEqual(['v1', 'v2', 'v3']);
   });
 
   it('does nothing for an empty batch', async () => {
     await appendLogs([]);
-    expect(await loadLog()).toEqual([]);
+    expect(storage.set).not.toHaveBeenCalled();
   });
 
   it('caps at 1000 rows, dropping the oldest', async () => {
-    const batch = Array.from({ length: 1001 }, (_, i) => entry(i));
-    await appendLogs(batch);
+    await appendLogs(Array.from({ length: 1001 }, (_, i) => entry(i)));
     const log = await loadLog();
     expect(log).toHaveLength(1000);
     expect(log[0]!.videoId).toBe('v1');

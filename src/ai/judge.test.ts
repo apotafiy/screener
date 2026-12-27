@@ -1,7 +1,8 @@
-import { describe, expect, it, vi, afterEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProviderKind, PresetId } from '../types';
 import type { ProviderConfig, Schedule, VideoMetadata } from '../types';
 import { judge } from './judge';
-import { ProviderKind, PresetId } from '../types';
+import type { JudgeResult } from './judge';
 
 const primaryCfg: ProviderConfig = {
   kind: ProviderKind.Jev,
@@ -50,112 +51,101 @@ function errorResponse(status: number) {
   return new Response('rate limited', { status });
 }
 
+async function runJudge(
+  primary: ProviderConfig,
+  apiKey: string,
+  fallback?: ProviderConfig,
+  fallbackKey = '',
+): Promise<JudgeResult> {
+  const pending = judge(primary, apiKey, fallback, fallbackKey, schedule, meta);
+  await vi.runAllTimersAsync();
+  return pending;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-describe('judge (single provider)', () => {
-  it('returns a decision on first success', async () => {
-    let calls = 0;
-    vi.stubGlobal('fetch', vi.fn(async () => { calls++; return okResponse(); }));
-    const result = await judge(primaryCfg, 'key', undefined, '', schedule, meta);
-    expect(result.decision?.matchesBlock).toBe(0.1);
-    expect(result.decision?.matchesAllow).toBe(0.9);
-    expect(calls).toBe(1);
+describe('judge', () => {
+  it('returns primary nouls on first success without calling fallback', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (!url.includes('primary')) throw new Error('fallback should not be called');
+      return okResponse(0.9, 0.1);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await runJudge(primaryCfg, 'key', fallbackCfg, 'fk');
+    expect(result.decision).toEqual({ matchesBlock: 0.9, matchesAllow: 0.1 });
+    expect(result.usedFallback).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toContain('primary');
   });
 
-  it('retries on failure then succeeds', async () => {
+  it('retries primary on failure then succeeds', async () => {
     let calls = 0;
     vi.stubGlobal('fetch', vi.fn(async () => {
       calls++;
       if (calls === 1) throw new Error('timeout');
       return okResponse();
     }));
-    const result = await judge(primaryCfg, 'key', undefined, '', schedule, meta);
+
+    const result = await runJudge(primaryCfg, 'key');
     expect(result.decision?.matchesAllow).toBe(0.9);
-    expect(calls).toBeGreaterThan(1);
+    expect(calls).toBe(2);
   });
 
-  it('returns error after all retries exhausted', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('network down'); }));
-    const result = await judge(primaryCfg, 'key', undefined, '', schedule, meta);
+  it('returns an error after all retries with no fallback configured', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new Error('network down');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await runJudge(primaryCfg, 'key');
     expect(result.decision).toBeNull();
-    expect(result.error).toContain('network down');
-  });
-});
-
-describe('judge (with fallback)', () => {
-  it('uses primary only when primary succeeds', async () => {
-    let primaryCalls = 0;
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if ((url as string).includes('primary')) { primaryCalls++; return okResponse(); }
-      throw new Error('fallback should not be called');
-    }));
-    const result = await judge(primaryCfg, 'pk', fallbackCfg, 'fk', schedule, meta);
+    expect(result.error).toBe('network down');
     expect(result.usedFallback).toBe(false);
-    expect(result.decision?.matchesAllow).toBe(0.9);
-    expect(primaryCalls).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('falls back when primary fails and fallback succeeds', async () => {
-    let fbCalls = 0;
+  it('retries primary before falling back and succeeds', async () => {
+    let primaryAttempts = 0;
+    let fallbackCalls = 0;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if ((url as string).includes('primary')) throw new Error('primary down');
-      if ((url as string).includes('fallback')) { fbCalls++; return okResponse(); }
+      if (url.includes('primary')) {
+        primaryAttempts++;
+        throw new Error('primary down');
+      }
+      if (url.includes('fallback')) {
+        fallbackCalls++;
+        return okResponse();
+      }
       throw new Error('unexpected');
     }));
-    const result = await judge(primaryCfg, 'pk', fallbackCfg, 'fk', schedule, meta);
+
+    const result = await runJudge(primaryCfg, 'pk', fallbackCfg, 'fk');
+    expect(primaryAttempts).toBe(3);
+    expect(fallbackCalls).toBe(1);
     expect(result.usedFallback).toBe(true);
-    expect(result.decision?.matchesAllow).toBe(0.9);
     expect(result.primaryError).toContain('primary down');
-    expect(fbCalls).toBe(1);
+    expect(result.decision?.matchesAllow).toBe(0.9);
   });
 
-  it('returns error when both providers fail', async () => {
+  it('returns a combined error when both providers fail', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if ((url as string).includes('primary')) throw new Error('primary down');
-      if ((url as string).includes('fallback')) return errorResponse(429);
+      if (url.includes('primary')) throw new Error('primary down');
+      if (url.includes('fallback')) return errorResponse(429);
       throw new Error('unexpected');
     }));
-    const result = await judge(primaryCfg, 'pk', fallbackCfg, 'fk', schedule, meta);
+
+    const result = await runJudge(primaryCfg, 'pk', fallbackCfg, 'fk');
     expect(result.decision).toBeNull();
     expect(result.error).toContain('primary: primary down');
     expect(result.error).toContain('backup:');
     expect(result.usedFallback).toBe(true);
-  });
-
-  it('retries primary before falling back', async () => {
-    let primaryAttempts = 0;
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if ((url as string).includes('primary')) {
-        primaryAttempts++;
-        throw new Error('primary down');
-      }
-      if ((url as string).includes('fallback')) return okResponse();
-      throw new Error('unexpected');
-    }));
-    const result = await judge(
-      { ...primaryCfg, timeoutMs: 100 }, 'pk',
-      fallbackCfg, 'fk',
-      schedule, meta,
-    );
-    expect(primaryAttempts).toBe(3);
-    expect(result.usedFallback).toBe(true);
-  });
-
-  it('returns error when no fallback configured', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('primary down'); }));
-    const result = await judge(primaryCfg, 'pk', undefined, '', schedule, meta);
-    expect(result.decision).toBeNull();
-    expect(result.error).toBe('primary down');
-    expect(result.usedFallback).toBe(false);
-  });
-});
-
-describe('judge (block verdict derivation is handled by the caller)', () => {
-  it('passes through calibrated nouls without deriving a verdict', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => okResponse(0.9, 0.1)));
-    const result = await judge(primaryCfg, 'key', undefined, '', schedule, meta);
-    expect(result.decision).toEqual({ matchesBlock: 0.9, matchesAllow: 0.1 });
   });
 });

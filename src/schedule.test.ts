@@ -33,7 +33,7 @@ function at(day: number, hour: number, minute: number): number {
 }
 
 describe('isActive', () => {
-  it('is active within a normal window', () => {
+  it('is active within a normal window with an exclusive end', () => {
     const s = sched({});
     expect(isActive(s, 1, 9 * 60)).toBe(true); // Mon 09:00
     expect(isActive(s, 1, 16 * 60 + 59)).toBe(true); // Mon 16:59
@@ -61,11 +61,6 @@ describe('isActive', () => {
     // not active Thursday night (day 4)
     expect(isActive(s, 4, 23 * 60)).toBe(false);
   });
-
-  it('ignores disabled schedules', () => {
-    const s = sched({ enabled: false });
-    expect(findActiveSchedules([s], at(1, 12, 0))).toEqual([]);
-  });
 });
 
 describe('findActiveSchedules', () => {
@@ -77,84 +72,65 @@ describe('findActiveSchedules', () => {
     expect(active.map((w) => w.schedule.id)).toEqual(['a', 'b']);
   });
 
-  it('skips disabled and inactive schedules', () => {
+  it('skips disabled and inactive schedules, including when none are active', () => {
     const disabled = sched({ id: 'off', enabled: false });
     const later = sched({ id: 'later', days: [1], startMinutes: 18 * 60, endMinutes: 19 * 60 });
     const on = sched({ id: 'on', days: [1], startMinutes: 9 * 60, endMinutes: 17 * 60 });
     expect(findActiveSchedules([disabled, later, on], at(1, 10, 0)).map((w) => w.schedule.id))
       .toEqual(['on']);
-  });
-
-  it('returns an empty list when nothing is active', () => {
+    expect(findActiveSchedules([disabled], at(1, 10, 0))).toEqual([]);
     expect(findActiveSchedules([sched({})], at(0, 12, 0))).toEqual([]);
   });
 });
 
 describe('scheduleInstanceKey', () => {
-  it('uses the local start date for a normal window', () => {
-    const s = sched({ days: [1], startMinutes: 9 * 60, endMinutes: 17 * 60 });
-    expect(scheduleInstanceKey(s, at(1, 10, 0))).toBe('2024-01-08');
-  });
+  it('uses the local start date for normal, pre-midnight, and post-midnight windows', () => {
+    const normal = sched({ days: [1], startMinutes: 9 * 60, endMinutes: 17 * 60 });
+    const spanning = sched({ days: [5], startMinutes: 22 * 60, endMinutes: 2 * 60 });
+    const cases: Array<[string, Schedule, number, string]> = [
+      ['normal window', normal, at(1, 10, 0), '2024-01-08'],
+      ['pre-midnight half', spanning, at(5, 23, 0), '2024-01-12'],
+      ['post-midnight half', spanning, at(6, 1, 0), '2024-01-12'],
+    ];
+    for (const [label, s, ts, expected] of cases) {
+      expect(scheduleInstanceKey(s, ts), label).toBe(expected);
+    }
 
-  it('keeps the start date for the pre-midnight half of a spanning window', () => {
-    const s = sched({ days: [5], startMinutes: 22 * 60, endMinutes: 2 * 60 });
-    expect(scheduleInstanceKey(s, at(5, 23, 0))).toBe('2024-01-12');
-  });
-
-  it('uses the previous day for the post-midnight half of a spanning window', () => {
-    const s = sched({ days: [5], startMinutes: 22 * 60, endMinutes: 2 * 60 });
-    expect(scheduleInstanceKey(s, at(6, 1, 0))).toBe('2024-01-12');
-  });
-
-  it('does not change when the start time changes on the same day', () => {
-    const a = sched({ days: [1], startMinutes: 9 * 60, endMinutes: 17 * 60 });
-    const b = sched({ days: [1], startMinutes: 8 * 60, endMinutes: 17 * 60 });
-    expect(scheduleInstanceKey(a, at(1, 10, 0)))
-      .toBe(scheduleInstanceKey(b, at(1, 10, 0)));
+    const shiftedStart = sched({ days: [1], startMinutes: 8 * 60, endMinutes: 17 * 60 });
+    expect(scheduleInstanceKey(shiftedStart, at(1, 10, 0))).toBe(
+      scheduleInstanceKey(normal, at(1, 10, 0)),
+    );
   });
 });
 
 describe('unbypassedSchedules', () => {
-  it('drops only the schedule with a live bypass', () => {
+  it('drops live bypasses and ignores expired or unrelated ones', () => {
     const now = 1_000_000;
     const a = { schedule: sched({ id: 'a' }), windowEndTs: now + 60_000 };
     const b = { schedule: sched({ id: 'b' }), windowEndTs: now + 60_000 };
-    const remaining = unbypassedSchedules([a, b], [{ scheduleId: 'a', windowEndTs: now + 1 }], now);
-    expect(remaining.map((w) => w.schedule.id)).toEqual(['b']);
-  });
-
-  it('ignores expired bypasses', () => {
-    const now = 1_000_000;
-    const a = { schedule: sched({ id: 'a' }), windowEndTs: now + 60_000 };
-    const remaining = unbypassedSchedules([a], [{ scheduleId: 'a', windowEndTs: now }], now);
-    expect(remaining.map((w) => w.schedule.id)).toEqual(['a']);
-  });
-
-  it('ignores bypasses for schedules that are not active', () => {
-    const now = 1_000_000;
-    const a = { schedule: sched({ id: 'a' }), windowEndTs: now + 60_000 };
-    const remaining = unbypassedSchedules([a], [{ scheduleId: 'other', windowEndTs: now + 1 }], now);
-    expect(remaining.map((w) => w.schedule.id)).toEqual(['a']);
+    const c = { schedule: sched({ id: 'c' }), windowEndTs: now + 60_000 };
+    const bypasses = [
+      { scheduleId: 'a', windowEndTs: now + 1 }, // live: drops a
+      { scheduleId: 'b', windowEndTs: now }, // expired: keeps b
+      { scheduleId: 'other', windowEndTs: now + 1 }, // unrelated: ignored
+    ];
+    const remaining = unbypassedSchedules([a, b, c], bypasses, now);
+    expect(remaining.map((w) => w.schedule.id)).toEqual(['b', 'c']);
   });
 });
 
 describe('windowEndTs', () => {
-  it('ends same day for normal windows', () => {
-    const s = sched({});
-    const end = windowEndTs(s, at(1, 10, 0));
-    expect(end).toBe(at(1, 17, 0));
-  });
-
-  it('ends tomorrow in the pre-midnight half of a spanning window', () => {
-    const s = sched({ days: [5], startMinutes: 22 * 60, endMinutes: 2 * 60 });
-    const end = windowEndTs(s, at(5, 23, 0));
-    expect(end).toBe(at(6, 2, 0));
-  });
-
-  it('ends today in the post-midnight half of a spanning window', () => {
-    const s = sched({ days: [5], startMinutes: 22 * 60, endMinutes: 2 * 60 });
-    const end = windowEndTs(s, at(6, 1, 0));
-    expect(end).toBe(at(6, 2, 0));
+  it('computes the window end for normal, pre-midnight, and post-midnight windows', () => {
+    const normal = sched({});
+    const spanning = sched({ days: [5], startMinutes: 22 * 60, endMinutes: 2 * 60 });
+    const cases: Array<[string, number, number]> = [
+      ['normal', windowEndTs(normal, at(1, 10, 0)), at(1, 17, 0)],
+      ['pre-midnight half', windowEndTs(spanning, at(5, 23, 0)), at(6, 2, 0)],
+      ['post-midnight half', windowEndTs(spanning, at(6, 1, 0)), at(6, 2, 0)],
+    ];
+    for (const [label, actual, expected] of cases) {
+      expect(actual, label).toBe(expected);
+    }
   });
 });
 

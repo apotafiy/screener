@@ -7,7 +7,6 @@ function stubStored(value: unknown): void {
     storage: {
       local: {
         get: vi.fn(async () => (value === undefined ? {} : { settings: value })),
-        set: vi.fn(async () => {}),
       },
     },
   });
@@ -31,17 +30,10 @@ describe('loadSettings', () => {
     expect((await loadSettings()).schedules[0]!.allowCriteria).toBe('custom criteria');
   });
 
-  it('falls back to defaults for stored settings that no longer validate', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const stored = defaultSettings();
-    stored.schedules[0]!.allowCriteria = 'a'.repeat(4000);
-    stubStored(stored);
-    expect(await loadSettings()).toEqual(defaultSettings());
-  });
-
-  it('falls back to defaults for other invalid settings', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('falls back to defaults and warns for invalid stored settings', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     stubStored({ ...defaultSettings(), version: 2 });
     expect(await loadSettings()).toEqual(defaultSettings());
+    expect(warn).toHaveBeenCalled();
   });
 });

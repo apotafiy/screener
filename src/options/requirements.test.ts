@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { ProviderConfig, Schedule, Settings } from '../types';
-import { isSaveBlocked, missingRequiredKeys } from './requirements';
-import { ProviderKind, PresetId } from '../types';
+import { isSaveBlocked, MissingKeyProvider, missingRequiredKeys } from './requirements';
+import { ProviderKind, PresetId, type ProviderConfig, type Schedule, type Settings } from '../types';
+
+const PRIMARY_ISSUE = { provider: MissingKeyProvider.Primary, label: 'Primary API key' };
+const BACKUP_ISSUE = { provider: MissingKeyProvider.Backup, label: 'Backup API key' };
 
 function provider(kind: ProviderConfig['kind']): ProviderConfig {
   return {
@@ -42,53 +44,34 @@ function settings(
 }
 
 describe('missingRequiredKeys', () => {
-  it('exempts mock providers, including a mock fallback', () => {
-    expect(missingRequiredKeys(settings(ProviderKind.Mock, ProviderKind.Mock), '', '')).toEqual([]);
-  });
-
-  it('requires a key for a real primary provider with a blank key', () => {
-    expect(missingRequiredKeys(settings(ProviderKind.Jev), '', '')).toEqual([
-      { provider: 'primary', label: 'Primary API key' },
-    ]);
-    expect(missingRequiredKeys(settings(ProviderKind.Jev), 'sk-test', '')).toEqual([]);
-  });
-
-  it('requires a key for a real fallback provider with a blank key', () => {
-    expect(missingRequiredKeys(settings(ProviderKind.Jev, ProviderKind.Jev), 'sk-primary', '')).toEqual([
-      { provider: 'backup', label: 'Backup API key' },
-    ]);
-    expect(missingRequiredKeys(settings(ProviderKind.Jev, ProviderKind.Jev), 'sk-primary', 'sk-backup')).toEqual([]);
-  });
-
-  it('still requires the fallback key when the primary is mock', () => {
-    expect(missingRequiredKeys(settings(ProviderKind.Mock, ProviderKind.Jev), '', '')).toEqual([
-      { provider: 'backup', label: 'Backup API key' },
-    ]);
-    expect(missingRequiredKeys(settings(ProviderKind.Mock, ProviderKind.Jev), '', 'sk-backup')).toEqual([]);
-  });
-
-  it('treats whitespace-only keys as blank and accepts padded keys', () => {
-    expect(missingRequiredKeys(settings(ProviderKind.Jev, ProviderKind.Jev), '   ', '\t\n')).toEqual([
-      { provider: 'primary', label: 'Primary API key' },
-      { provider: 'backup', label: 'Backup API key' },
-    ]);
-    expect(missingRequiredKeys(settings(ProviderKind.Jev, ProviderKind.Jev), '  sk-primary  ', ' sk-backup ')).toEqual([]);
+  it.each([
+    ['mock primary and mock fallback', settings(ProviderKind.Mock, ProviderKind.Mock), '', '', []],
+    ['real primary missing', settings(ProviderKind.Jev), '', '', [PRIMARY_ISSUE]],
+    ['real primary provided', settings(ProviderKind.Jev), 'sk-test', '', []],
+    ['real fallback missing', settings(ProviderKind.Jev, ProviderKind.Jev), 'sk-primary', '', [BACKUP_ISSUE]],
+    ['real fallback provided', settings(ProviderKind.Jev, ProviderKind.Jev), 'sk-primary', 'sk-backup', []],
+    ['mock primary still requires fallback key', settings(ProviderKind.Mock, ProviderKind.Jev), '', '', [BACKUP_ISSUE]],
+    ['real primary with mock fallback', settings(ProviderKind.Jev, ProviderKind.Mock), 'sk-primary', '', []],
+    ['whitespace keys are blank', settings(ProviderKind.Jev, ProviderKind.Jev), '   ', '\t\n', [PRIMARY_ISSUE, BACKUP_ISSUE]],
+    ['padded keys are accepted', settings(ProviderKind.Jev, ProviderKind.Jev), '  sk-primary  ', ' sk-backup ', []],
+  ])('handles %s', (_label, s, primaryKey, fallbackKey, expected) => {
+    expect(missingRequiredKeys(s, primaryKey, fallbackKey)).toEqual(expected);
   });
 });
 
 describe('isSaveBlocked', () => {
-  it('blocks only when a real provider key is missing and a schedule is enabled', () => {
-    expect(isSaveBlocked(settings(ProviderKind.Jev, undefined, true), '', '')).toBe(true);
-    expect(isSaveBlocked(settings(ProviderKind.Jev, undefined, false), '', '')).toBe(false);
-    expect(isSaveBlocked(settings(ProviderKind.Jev, undefined, true), 'sk-test', '')).toBe(false);
-  });
+  const mixedSchedules = settings(ProviderKind.Jev, undefined, false);
+  mixedSchedules.schedules.push(schedule(true));
 
-  it('allows saving a mock provider with an enabled schedule', () => {
-    expect(isSaveBlocked(settings(ProviderKind.Mock, undefined, true), '', '')).toBe(false);
-  });
-
-  it('blocks for a missing whitespace-only fallback key with an enabled schedule', () => {
-    expect(isSaveBlocked(settings(ProviderKind.Mock, ProviderKind.Jev, true), '', '   ')).toBe(true);
-    expect(isSaveBlocked(settings(ProviderKind.Mock, ProviderKind.Jev, false), '', '   ')).toBe(false);
+  it.each([
+    ['missing primary key with enabled schedule', settings(ProviderKind.Jev), '', '', true],
+    ['missing primary key with disabled schedule', settings(ProviderKind.Jev, undefined, false), '', '', false],
+    ['missing primary key with one enabled schedule', mixedSchedules, '', '', true],
+    ['missing key but primary key provided', settings(ProviderKind.Jev), 'sk-test', '', false],
+    ['mock primary without key', settings(ProviderKind.Mock), '', '', false],
+    ['whitespace fallback key with enabled schedule', settings(ProviderKind.Mock, ProviderKind.Jev), '', '   ', true],
+    ['whitespace fallback key with disabled schedule', settings(ProviderKind.Mock, ProviderKind.Jev, false), '', '   ', false],
+  ])('handles %s', (_label, s, primaryKey, fallbackKey, expected) => {
+    expect(isSaveBlocked(s, primaryKey, fallbackKey)).toBe(expected);
   });
 });

@@ -6,7 +6,7 @@ function delay(ms: number): Promise<void> {
 }
 
 describe('withLock', () => {
-  it('serializes concurrent operations', async () => {
+  it('serializes concurrent operations and returns values in order', async () => {
     const order: number[] = [];
 
     const a = withLock(async () => {
@@ -31,25 +31,14 @@ describe('withLock', () => {
     expect(order).toEqual([1, 2, 3, 4]);
   });
 
-  it('returns and propagates the inner value', async () => {
-    const result = await withLock(async () => 42);
-    expect(result).toBe(42);
-  });
-
-  it('does not kill the chain on a rejected operation', async () => {
-    await withLock(async () => {
-      throw new Error('boom');
-    }).catch(() => {});
-
-    const result = await withLock(async () => 'recovered');
-    expect(result).toBe('recovered');
-  });
-
-  it('rejects with the inner error', async () => {
+  it('rejects with the inner error and keeps the chain usable', async () => {
     await expect(
       withLock(async () => {
         throw new Error('expected');
       }),
     ).rejects.toThrow('expected');
+
+    const result = await withLock(async () => 'recovered');
+    expect(result).toBe('recovered');
   });
 });

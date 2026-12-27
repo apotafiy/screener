@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PresetId, ProviderKind } from '../types';
 import type { ProviderConfig, Schedule } from '../types';
 import { mock } from './mock';
-import { ProviderKind, PresetId } from '../types';
 
 const cfg: ProviderConfig = {
   kind: ProviderKind.Mock,
@@ -24,40 +24,31 @@ const schedule: Schedule = {
   blockKeywords: [],
 };
 
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('mock adapter', () => {
-  it('returns blocking nouls for titles containing BLOCKME', async () => {
-    const result = await mock.call(
+  it.each([
+    ['blocking title', 'BLOCKME video', {}, { matchesBlock: 0.99, matchesAllow: 0.01 }],
+    ['mixed-case blocking title', 'BlockMe video', {}, { matchesBlock: 0.99, matchesAllow: 0.01 }],
+    ['normal title', 'normal video', {}, { matchesBlock: 0.01, matchesAllow: 0.99 }],
+    ['empty allow criteria', 'normal', { allowCriteria: '' }, { matchesBlock: 0.01 }],
+    ['empty block criteria', 'BLOCKME', { blockCriteria: '' }, { matchesAllow: 0.01 }],
+    ['both criteria empty', 'normal', { allowCriteria: '', blockCriteria: '' }, {}],
+  ])('derives nouls for %s', async (_label, title, overrides, expected) => {
+    const pending = mock.call(
       cfg,
       '',
-      schedule,
-      { title: 'BLOCKME video', channel: 'x' },
+      { ...schedule, ...overrides },
+      { title, channel: 'x' },
       new AbortController().signal,
     );
-    expect(result).toEqual({ matchesBlock: 0.99, matchesAllow: 0.01 });
-  });
-
-  it('returns allowing nouls otherwise', async () => {
-    const result = await mock.call(
-      cfg,
-      '',
-      schedule,
-      { title: 'normal video', channel: 'x' },
-      new AbortController().signal,
-    );
-    expect(result).toEqual({ matchesBlock: 0.01, matchesAllow: 0.99 });
-  });
-
-  it('emits only matchesBlock when allow criteria empty', async () => {
-    const onlyBlock = { ...schedule, allowCriteria: '' };
-    expect(
-      await mock.call(cfg, '', onlyBlock, { title: 'normal', channel: 'x' }, new AbortController().signal),
-    ).toEqual({ matchesBlock: 0.01 });
-  });
-
-  it('emits only matchesAllow when block criteria empty', async () => {
-    const onlyAllow = { ...schedule, blockCriteria: '' };
-    expect(
-      await mock.call(cfg, '', onlyAllow, { title: 'BLOCKME', channel: 'x' }, new AbortController().signal),
-    ).toEqual({ matchesAllow: 0.01 });
+    await vi.runAllTimersAsync();
+    expect(await pending).toEqual(expected);
   });
 });

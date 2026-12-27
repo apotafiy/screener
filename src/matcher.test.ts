@@ -4,49 +4,37 @@ import { matchList, normalizeKeywords } from './matcher';
 const meta = { title: 'Minecraft Hardcore Survival', channel: 'GamerDude' };
 
 describe('normalizeKeywords', () => {
-  it('lowercases, trims, and removes duplicates', () => {
-    expect(normalizeKeywords([' Minecraft ', 'minecraft', 'GAMEPLAY', '', '  '])).toEqual([
-      'minecraft',
-      'gameplay',
-    ]);
-  });
-
-  it('preserves first-seen order', () => {
-    expect(normalizeKeywords(['B', 'a', 'b'])).toEqual(['b', 'a']);
+  it('lowercases, trims, deduplicates, preserves order, and drops empties', () => {
+    const cases: Array<[string[], string[]]> = [
+      [[' Minecraft ', 'minecraft', 'GAMEPLAY', '', '  '], ['minecraft', 'gameplay']],
+      [['B', 'a', 'b'], ['b', 'a']],
+      [[], []],
+    ];
+    for (const [input, expected] of cases) {
+      expect(normalizeKeywords(input), JSON.stringify(input)).toEqual(expected);
+    }
   });
 });
 
 describe('matchList', () => {
-  it('matches case-insensitively on title', () => {
-    expect(matchList(['minecraft'], meta).matched).toBe(true);
-    expect(matchList(['MINECRAFT'], meta).matched).toBe(true);
-    expect(matchList(['MiNeCrAfT'], meta).matched).toBe(true);
+  it('matches title, channel, and channel: entries and returns the matched entry', () => {
+    const cases: Array<[string[], string]> = [
+      [['minecraft'], 'minecraft'],
+      [['MINECRAFT'], 'MINECRAFT'],
+      [['MiNeCrAfT'], 'MiNeCrAfT'],
+      [['gamerdude'], 'gamerdude'],
+      [['channel:GamerDude'], 'channel:GamerDude'],
+      [['foo', 'Minecraft'], 'Minecraft'],
+    ];
+    for (const [list, entry] of cases) {
+      expect(matchList(list, meta), JSON.stringify(list)).toEqual({ matched: true, entry });
+    }
   });
 
-  it('matches on channel', () => {
-    expect(matchList(['gamerdude'], meta).matched).toBe(true);
-  });
-
-  it('scopes channel: prefix to channel only', () => {
-    expect(matchList(['channel:GamerDude'], meta).matched).toBe(true);
-    expect(matchList(['channel:minecraft'], meta).matched).toBe(false);
-  });
-
-  it('returns the matched entry', () => {
-    const r = matchList(['foo', 'Minecraft'], meta);
-    expect(r.matched).toBe(true);
-    expect(r.entry).toBe('Minecraft');
-  });
-
-  it('ignores empty and whitespace entries', () => {
-    expect(matchList(['', '   ', 'nonexistent'], meta).matched).toBe(false);
-  });
-
-  it('returns no match when nothing matches', () => {
-    expect(matchList(['cooking', 'vlogs'], meta).matched).toBe(false);
-  });
-
-  it('handles empty list', () => {
-    expect(matchList([], meta).matched).toBe(false);
+  it('does not match mismatches, whitespace entries, or an empty list', () => {
+    const lists = [['channel:minecraft'], ['', '   ', 'nonexistent'], ['cooking', 'vlogs'], []];
+    for (const list of lists) {
+      expect(matchList(list, meta).matched, JSON.stringify(list)).toBe(false);
+    }
   });
 });

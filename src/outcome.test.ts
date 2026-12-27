@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CacheEntry, Judgement, Schedule } from './types';
-import { Strictness, Verdict, VerdictSource } from './types';
+import { Strictness, Verdict, VerdictSource, type CacheEntry, type Judgement, type Schedule } from './types';
 import {
   fallbackDecisions,
   finalizeJudgement,
@@ -8,7 +7,7 @@ import {
   selectOutcome,
 } from './outcome';
 
-function j(overrides: Partial<Judgement>): Judgement {
+function j(overrides: Partial<Judgement> = {}): Judgement {
   return { verdict: Verdict.Allow, source: VerdictSource.Ai, ...overrides };
 }
 
@@ -26,64 +25,33 @@ const schedule: Schedule = {
 };
 
 describe('selectOutcome', () => {
-  it('returns null for an empty check', () => {
-    expect(selectOutcome([])).toBeNull();
-  });
+  const cacheAllow = j({ source: VerdictSource.Cache });
+  const liveAllow = j({ source: VerdictSource.Ai });
+  const firstBlock = j({ verdict: Verdict.Block, source: VerdictSource.Ai });
+  const error = j({ source: VerdictSource.Error, error: 'nope' });
+  const bypassA = j({ source: VerdictSource.Bypass });
+  const bypassB = j({ source: VerdictSource.Bypass });
 
-  it('returns the first block', () => {
-    const a = j({ verdict: Verdict.Allow, source: VerdictSource.Cache });
-    const b = j({ verdict: Verdict.Block, source: VerdictSource.Ai });
-    expect(selectOutcome([a, b])).toBe(b);
-  });
-
-  it('returns an error over an allow', () => {
-    const a = j({ source: VerdictSource.Ai });
-    const b = j({ source: VerdictSource.Error, error: 'nope' });
-    expect(selectOutcome([a, b])).toBe(b);
-  });
-
-  it('prefers the first live allow over a cache allow', () => {
-    const cached = j({ source: VerdictSource.Cache });
-    const live = j({ source: VerdictSource.Ai });
-    expect(selectOutcome([cached, live])).toBe(live);
-  });
-
-  it('uses the first cache allow when everything is cached', () => {
-    const a = j({ source: VerdictSource.Cache });
-    const b = j({ source: VerdictSource.Cache });
-    expect(selectOutcome([a, b])).toBe(a);
-  });
-
-  it('ignores bypasses when a schedule actually evaluated the video', () => {
-    const bypass = j({ source: VerdictSource.Bypass });
-    const live = j({ source: VerdictSource.Ai });
-    expect(selectOutcome([bypass, live])).toBe(live);
-  });
-
-  it('falls back to the first bypass when everything was bypassed', () => {
-    const a = j({ source: VerdictSource.Bypass });
-    const b = j({ source: VerdictSource.Bypass });
-    expect(selectOutcome([a, b])).toBe(a);
+  it.each<[string, Judgement[], Judgement | null]>([
+    ['empty', [], null],
+    ['first block among blocks', [firstBlock, j({ verdict: Verdict.Block })], firstBlock],
+    ['error over allow', [liveAllow, error], error],
+    ['live allow over cache allow', [cacheAllow, liveAllow], liveAllow],
+    ['first cache allow when all cached', [cacheAllow, j({ source: VerdictSource.Cache })], cacheAllow],
+    ['live allow over bypass', [bypassA, liveAllow], liveAllow],
+    ['first bypass when all bypassed', [bypassA, bypassB], bypassA],
+  ])('selects %s', (_label, decisions, expected) => {
+    expect(selectOutcome(decisions)).toBe(expected);
   });
 });
 
 describe('finalizeJudgement', () => {
-  it('returns dormant for an empty check', () => {
+  it('returns dormant for an empty check and projects only response fields', () => {
     expect(finalizeJudgement([])).toMatchObject({
       verdict: Verdict.Allow,
       source: VerdictSource.Dormant,
     });
-  });
 
-  it('passes the warning through to the outcome', () => {
-    const outcome = finalizeJudgement(
-      [j({ verdict: Verdict.Block, source: VerdictSource.Ai })],
-      'backup used',
-    );
-    expect(outcome.warning).toBe('backup used');
-  });
-
-  it('projects only response fields', () => {
     const outcome = finalizeJudgement([
       j({
         nouls: { matchesBlock: 0.9 },
@@ -98,10 +66,12 @@ describe('finalizeJudgement', () => {
     expect(outcome).not.toHaveProperty('primaryError');
   });
 
-  it('carries the close-call flag into the outcome', () => {
-    const outcome = finalizeJudgement([
-      j({ verdict: Verdict.Block, lowConfidence: true }),
-    ]);
+  it('passes warning and close-call flags through to the outcome', () => {
+    const outcome = finalizeJudgement(
+      [j({ verdict: Verdict.Block, lowConfidence: true })],
+      'backup used',
+    );
+    expect(outcome.warning).toBe('backup used');
     expect(outcome.lowConfidence).toBe(true);
   });
 });
@@ -113,10 +83,9 @@ describe('judgementFromCache', () => {
     nouls: { matchesBlock: 0.9 },
   };
 
-  it('projects a cache hit into a decision', () => {
-    expect(
-      judgementFromCache(entry, schedule, '2026-10-28', Strictness.Medium, false),
-    ).toMatchObject({
+  it('projects cache fields and marks viaFallback only when requested', () => {
+    const decision = judgementFromCache(entry, schedule, '2026-10-28', Strictness.Medium, false);
+    expect(decision).toMatchObject({
       verdict: Verdict.Block,
       source: VerdictSource.Cache,
       scheduleId: 's1',
@@ -124,18 +93,13 @@ describe('judgementFromCache', () => {
       scheduleInstanceKey: '2026-10-28',
       nouls: { matchesBlock: 0.9 },
     });
-  });
-
-  it('marks a fallback hit only when requested', () => {
-    expect(
-      judgementFromCache(entry, schedule, '2026-10-28', Strictness.Medium, false).viaFallback,
-    ).toBeUndefined();
+    expect(decision.viaFallback).toBeUndefined();
     expect(
       judgementFromCache(entry, schedule, '2026-10-28', Strictness.Medium, true).viaFallback,
     ).toBe(true);
   });
 
-  it('flags a close-call cache block', () => {
+  it('flags close-call cache blocks and allows when probabilities pass', () => {
     const closeCall = judgementFromCache(
       { ...entry, nouls: { matchesBlock: 0.2, matchesAllow: 0.7 } },
       schedule,
@@ -145,9 +109,7 @@ describe('judgementFromCache', () => {
     );
     expect(closeCall.verdict).toBe(Verdict.Block);
     expect(closeCall.lowConfidence).toBe(true);
-  });
 
-  it('allows when the probabilities pass', () => {
     const allow = judgementFromCache(
       { ...entry, nouls: { matchesBlock: 0.1 } },
       schedule,

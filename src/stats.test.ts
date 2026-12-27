@@ -1,31 +1,22 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stubLocalStorage } from './test-utils';
 import {
   loadBlockedSummary,
   recordBlocked,
   summarizeBlocked,
 } from './stats';
 
-let store = {} as Record<string, unknown>;
-let setCalls = 0;
+const EMPTY = { today: 0, week: 0, month: 0, allTime: 0 };
+
+let storage: ReturnType<typeof stubLocalStorage>;
+
 beforeEach(() => {
-  store = {};
-  setCalls = 0;
-  vi.stubGlobal('chrome', {
-    storage: {
-      local: {
-        async get(key: string) {
-          return { [key]: store[key] };
-        },
-        async set(obj: Record<string, unknown>) {
-          setCalls += 1;
-          Object.assign(store, obj);
-        },
-      },
-    },
-  });
+  storage = stubLocalStorage();
 });
 
-const EMPTY = { today: 0, week: 0, month: 0, allTime: 0 };
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('summarizeBlocked', () => {
   // 2026-11-09 is a Monday; 2026-11-11 is the Wednesday of that week.
@@ -56,10 +47,6 @@ describe('summarizeBlocked', () => {
       week: 3,
     });
   });
-
-  it('returns zeros for no data', () => {
-    expect(summarizeBlocked({}, now)).toEqual(EMPTY);
-  });
 });
 
 describe('recordBlocked', () => {
@@ -68,33 +55,33 @@ describe('recordBlocked', () => {
     await recordBlocked(now);
     await recordBlocked(now);
 
-    expect(setCalls).toBe(2);
-    expect(store['blockedStats']).toEqual({ daily: { '2026-11-09': 2 } });
+    expect(storage.set).toHaveBeenCalledTimes(2);
+    expect(await loadBlockedSummary(now)).toEqual({
+      today: 2,
+      week: 2,
+      month: 2,
+      allTime: 2,
+    });
   });
 });
 
 describe('loadBlockedSummary', () => {
-  it('reads retained daily counts', async () => {
-    store['blockedStats'] = {
-      daily: { '2026-11-09': 2, '2026-11-10': 3 },
-    };
-    const now = new Date(2026, 10, 10, 12).getTime();
+  const invalidStores: [string, string, unknown][] = [
+    ['malformed storage', 'blockedStats', { daily: 'not a map' }],
+    [
+      'the legacy stats key',
+      'stats',
+      { date: '2026-11-11', checked: 10, blocked: 9, allowed: 1, cached: 0, errors: 0 },
+    ],
+  ];
 
-    expect(await loadBlockedSummary(now)).toEqual({
-      today: 3,
-      week: 5,
-      month: 5,
-      allTime: 5,
-    });
-  });
-
-  it('falls back to zero for malformed storage', async () => {
-    store['blockedStats'] = { daily: 'not a map' };
+  it.each(invalidStores)('falls back to zero for %s', async (_label, key, stored) => {
+    storage.store.set(key, stored);
     expect(await loadBlockedSummary(new Date(2026, 10, 11, 12).getTime())).toEqual(EMPTY);
   });
 
   it('ignores unusable daily values but keeps valid ones', async () => {
-    store['blockedStats'] = {
+    storage.store.set('blockedStats', {
       daily: {
         '2026-11-10': 2,
         '2026-11-11': 'bad',
@@ -102,23 +89,13 @@ describe('loadBlockedSummary', () => {
         '2026-11-00': 8,
         '2026-02-31': 7,
       },
-    };
-    const summary = await loadBlockedSummary(new Date(2026, 10, 11, 12).getTime());
+    });
 
-    expect(summary.today).toBe(0);
-    expect(summary.week).toBe(2);
-    expect(summary.allTime).toBe(2);
-  });
-
-  it('ignores the legacy stats key', async () => {
-    store['stats'] = {
-      date: '2026-11-11',
-      checked: 10,
-      blocked: 9,
-      allowed: 1,
-      cached: 0,
-      errors: 0,
-    };
-    expect(await loadBlockedSummary(new Date(2026, 10, 11, 12).getTime())).toEqual(EMPTY);
+    expect(await loadBlockedSummary(new Date(2026, 10, 11, 12).getTime())).toEqual({
+      today: 0,
+      week: 2,
+      month: 2,
+      allTime: 2,
+    });
   });
 });

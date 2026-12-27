@@ -1,9 +1,9 @@
-import { describe, expect, it, vi, afterEach } from 'vitest';
-import type { ProviderConfig, Schedule, VideoMetadata } from '../types';
-import { jev, buildState, buildQuestions, toDecision, TAGS_MAX_CHARS } from './jev';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DESCRIPTION_MAX_CHARS } from '../youtube';
+import { PresetId, ProviderKind } from '../types';
+import type { ProviderConfig, Schedule, VideoMetadata } from '../types';
+import { buildQuestions, buildState, jev, TAGS_MAX_CHARS, toDecision } from './jev';
 import type { NoulAnswer } from './jev';
-import { ProviderKind, PresetId } from '../types';
 
 const cfg: ProviderConfig = {
   kind: ProviderKind.Jev,
@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe('buildState', () => {
-  it('includes title/channel and optional description', () => {
+  it('includes base context and optional cleaned fields', () => {
     expect(buildState(meta)).toEqual({ title: 'Test Title', channel: 'TestChannel' });
     expect(buildState({ ...meta, description: '  desc  ' })).toEqual({
       title: 'Test Title',
@@ -48,169 +48,115 @@ describe('buildState', () => {
       description: 'desc',
     });
     expect(buildState({ ...meta, description: '   ' })).not.toHaveProperty('description');
-  });
-
-  it('includes tags and category when present', () => {
-    const s = buildState({
+    expect(buildState({
       ...meta,
       tags: ['Minecraft', 'Gameplay'],
       category: 'Gaming',
-    });
-    expect(s).toEqual({
+    })).toEqual({
       title: 'Test Title',
       channel: 'TestChannel',
       tags: 'minecraft, gameplay',
       category: 'Gaming',
     });
-  });
-
-  it('omits empty tags and category', () => {
-    const s = buildState({ ...meta, tags: [], category: '   ' });
-    expect(s).not.toHaveProperty('tags');
-    expect(s).not.toHaveProperty('category');
-  });
-
-  it('keeps whole tags under the character cap', () => {
-    const tags = ['a', 'b', 'c', 'd', 'e', 'f'].map((c) => c.repeat(100));
-    const s = buildState({ ...meta, tags });
-    expect(s.tags).toBe(tags.slice(0, 4).join(', '));
-    expect(s.tags!.length).toBeLessThanOrEqual(TAGS_MAX_CHARS);
-  });
-
-  it('drops a tag that would exceed the cap', () => {
-    const first = 'a'.repeat(TAGS_MAX_CHARS);
-    const s = buildState({ ...meta, tags: [first, 'b'] });
-    expect(s.tags).toBe(first);
-  });
-
-  it('omits tags when none fit', () => {
-    const s = buildState({ ...meta, tags: ['x'.repeat(TAGS_MAX_CHARS + 1)] });
-    expect(s).not.toHaveProperty('tags');
-  });
-
-  it('caps the description at send time', () => {
-    const s = buildState({ ...meta, description: 'd'.repeat(DESCRIPTION_MAX_CHARS + 500) });
-    expect(s.description).toHaveLength(DESCRIPTION_MAX_CHARS);
-  });
-
-  it('lowercases and de-duplicates tags', () => {
-    const s = buildState({ ...meta, tags: ['Minecraft', 'minecraft', ' Gameplay '] });
-    expect(s.tags).toBe('minecraft, gameplay');
-  });
-
-  it('cleans the description before sending', () => {
-    const s = buildState({
-      ...meta,
-      description: '  Summary https://example.com/x  \n\n\nLinks www.example.com/y\nSecond line  ',
+    expect(buildState({ ...meta, tags: [], category: '   ' })).toEqual({
+      title: 'Test Title',
+      channel: 'TestChannel',
     });
-    expect(s.description).toBe('Summary\nLinks\nSecond line');
   });
 
-  it('cleans the description before applying the cap', () => {
-    const links = 'https://example.com/x '.repeat(100);
-    const s = buildState({ ...meta, description: `${links}MEANINGFUL` });
-    expect(s.description).toBe('MEANINGFUL');
+  it.each<[string, VideoMetadata, string | undefined]>([
+    ['lowercases, trims, and de-duplicates tags', { ...meta, tags: ['Minecraft', 'minecraft', ' Gameplay '] }, 'minecraft, gameplay'],
+    ['drops tags already present in title, channel, or description', { title: 'Minecraft Hardcore', channel: 'GamerDude', description: 'Survival tips', tags: ['minecraft', 'gamerdude', 'survival', 'gameplay'] }, 'gameplay'],
+    ['does not treat a tag as present inside a longer word', { title: 'Code review', channel: '', tags: ['cod'] }, 'cod'],
+    ['matches accented tags across unicode normalization forms', { title: 'Cafe\u0301', channel: '', tags: ['café'] }, undefined],
+  ])('tags: %s', (_label, videoMeta, expectedTags) => {
+    const state = buildState(videoMeta);
+    if (expectedTags === undefined) expect(state).not.toHaveProperty('tags');
+    else expect(state.tags).toBe(expectedTags);
   });
 
-  it('drops tags already present in title, channel, or description', () => {
-    const s = buildState({
-      title: 'Minecraft Hardcore',
-      channel: 'GamerDude',
-      description: 'Survival tips',
-      tags: ['minecraft', 'gamerdude', 'survival', 'gameplay'],
-    });
-    expect(s.tags).toBe('gameplay');
+  it('keeps or drops punctuation tags based on whole-tag presence', () => {
+    expect(buildState({ title: 'C programming', channel: '', tags: ['c++'] }).tags).toBe('c++');
+    expect(buildState({ title: 'Learn C++ today', channel: '', tags: ['c++'] })).not.toHaveProperty('tags');
   });
 
-  it('does not treat a tag as present inside a longer word', () => {
-    const s = buildState({ title: 'Code review', channel: '', tags: ['cod'] });
-    expect(s.tags).toBe('cod');
-  });
+  it('caps tag characters without splitting or dropping later fitting tags', () => {
+    const whole = ['a', 'b', 'c', 'd', 'e', 'f'].map((c) => c.repeat(100));
+    const fullTag = 'a'.repeat(TAGS_MAX_CHARS);
+    const oversized = 'x'.repeat(TAGS_MAX_CHARS + 1);
 
-  it('keeps a punctuation tag that is not fully present', () => {
-    const s = buildState({ title: 'C programming', channel: '', tags: ['c++'] });
-    expect(s.tags).toBe('c++');
-  });
-
-  it('drops a punctuation tag that is fully present', () => {
-    const s = buildState({ title: 'Learn C++ today', channel: '', tags: ['c++'] });
-    expect(s).not.toHaveProperty('tags');
-  });
-
-  it('matches accented tags across unicode normalization forms', () => {
-    const s = buildState({ title: 'Cafe\u0301', channel: '', tags: ['café'] });
-    expect(s).not.toHaveProperty('tags');
+    expect(buildState({ ...meta, tags: whole }).tags).toBe(whole.slice(0, 4).join(', '));
+    expect(buildState({ ...meta, tags: [fullTag, 'b'] }).tags).toBe(fullTag);
+    expect(buildState({ ...meta, tags: [oversized, 'short'] }).tags).toBe('short');
+    expect(buildState({ ...meta, tags: [oversized] })).not.toHaveProperty('tags');
   });
 
   it('keeps at most 15 tags', () => {
     const tags = Array.from({ length: 20 }, (_, i) => `tag${i}`);
-    const s = buildState({ ...meta, tags });
-    expect(s.tags).toBe(tags.slice(0, 15).join(', '));
+    expect(buildState({ ...meta, tags }).tags).toBe(tags.slice(0, 15).join(', '));
   });
 
-  it('skips an oversized tag and keeps later tags that fit', () => {
-    const s = buildState({ ...meta, tags: ['x'.repeat(TAGS_MAX_CHARS + 1), 'short'] });
-    expect(s.tags).toBe('short');
+  it.each<[string, string, string]>([
+    ['cleans links and blank lines', '  Summary https://example.com/x  \n\n\nLinks www.example.com/y\nSecond line  ', 'Summary\nLinks\nSecond line'],
+    ['cleans before applying the cap', `${'https://example.com/x '.repeat(100)}MEANINGFUL`, 'MEANINGFUL'],
+  ])('description: %s', (_label, description, expected) => {
+    expect(buildState({ ...meta, description }).description).toBe(expected);
+  });
+
+  it('caps the description at send time', () => {
+    const state = buildState({ ...meta, description: 'd'.repeat(DESCRIPTION_MAX_CHARS + 500) });
+    expect(state.description).toHaveLength(DESCRIPTION_MAX_CHARS);
   });
 });
 
 describe('buildQuestions', () => {
-  it('emits both noul questions when both criteria present', () => {
-    const q = buildQuestions(sched());
-    expect(Object.keys(q).sort()).toEqual(['matches_allow', 'matches_block']);
-    expect(q.matches_block!.type).toBe('noul');
-    expect(q.matches_block!.instructions).toContain('BLOCK criteria');
-    expect(q.matches_block!.instructions).toContain('gaming');
-    expect(q.matches_allow!.instructions).toContain('ALLOW criteria');
+  it('builds noul questions with criteria in instructions', () => {
+    const questions = buildQuestions(sched());
+    expect(Object.keys(questions).sort()).toEqual(['matches_allow', 'matches_block']);
+    expect(questions.matches_block).toEqual({
+      type: 'noul',
+      instructions: expect.stringContaining('BLOCK criteria'),
+    });
+    expect(questions.matches_block!.instructions).toContain('gaming');
+    expect(questions.matches_allow).toEqual({
+      type: 'noul',
+      instructions: expect.stringContaining('ALLOW criteria'),
+    });
+    expect(questions.matches_allow!.instructions).toContain('coding tutorials');
   });
 
-  it('omits allow question when allow criteria empty', () => {
-    const q = buildQuestions(sched({ allowCriteria: '' }));
-    expect(Object.keys(q)).toEqual(['matches_block']);
-  });
-
-  it('omits block question when block criteria empty', () => {
-    const q = buildQuestions(sched({ blockCriteria: '' }));
-    expect(Object.keys(q)).toEqual(['matches_allow']);
-  });
-
-  it('emits no questions when both empty', () => {
+  it('omits questions for empty criteria', () => {
+    expect(Object.keys(buildQuestions(sched({ allowCriteria: '' })))).toEqual(['matches_block']);
+    expect(Object.keys(buildQuestions(sched({ blockCriteria: '' })))).toEqual(['matches_allow']);
     expect(buildQuestions(sched({ allowCriteria: '', blockCriteria: '' }))).toEqual({});
   });
 });
 
 describe('toDecision', () => {
-  it('maps both answers into a NoulDecision', () => {
+  it('maps only present criteria into decision fields', () => {
     const answers = { matches_block: noul(0.98), matches_allow: noul(0.2) };
     expect(toDecision(sched(), answers)).toEqual({ matchesBlock: 0.98, matchesAllow: 0.2 });
-  });
-
-  it('omits fields for empty criteria', () => {
     expect(toDecision(sched({ allowCriteria: '' }), { matches_block: noul(0.1) })).toEqual({
       matchesBlock: 0.1,
     });
     expect(toDecision(sched({ blockCriteria: '' }), { matches_allow: noul(0.9) })).toEqual({
       matchesAllow: 0.9,
     });
-  });
-
-  it('returns an empty decision when both criteria empty', () => {
     expect(toDecision(sched({ allowCriteria: '', blockCriteria: '' }), {})).toEqual({});
   });
 
-  it('throws when a required answer is missing', () => {
-    expect(() => toDecision(sched(), { matches_allow: noul(1) })).toThrow('matches_block');
-  });
-
-  it('throws on non-numeric or out-of-range noul', () => {
-    expect(() => toDecision(sched(), { matches_block: { type: 'noul', noul: 2 }, matches_allow: noul(1) })).toThrow();
-    expect(() => toDecision(sched(), { matches_block: { type: 'choice' } as unknown as NoulAnswer, matches_allow: noul(1) })).toThrow();
-    expect(() => toDecision(sched(), { matches_block: { type: 'noul', noul: '0.9' } as unknown as NoulAnswer, matches_allow: noul(1) })).toThrow();
+  it.each<[string, Record<string, NoulAnswer>, string]>([
+    ['missing block answer', { matches_allow: noul(1) }, 'missing or invalid answer for "matches_block"'],
+    ['non-noul answer', { matches_block: { type: 'choice' } as unknown as NoulAnswer, matches_allow: noul(1) }, 'missing or invalid answer for "matches_block"'],
+    ['out-of-range noul', { matches_block: { type: 'noul', noul: 2 }, matches_allow: noul(1) }, 'invalid noul value for "matches_block"'],
+    ['string noul', { matches_block: { type: 'noul', noul: '0.9' } as unknown as NoulAnswer, matches_allow: noul(1) }, 'invalid noul value for "matches_block"'],
+  ])('throws on %s', (_label, answers, message) => {
+    expect(() => toDecision(sched(), answers)).toThrow(message);
   });
 });
 
 describe('jev adapter', () => {
-  it('posts state + questions and maps the answer', async () => {
+  it('posts state and questions and maps answers', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () =>
       new Response(
         JSON.stringify({
@@ -236,7 +182,7 @@ describe('jev adapter', () => {
     expect(body.state.title).toBe('Test Title');
   });
 
-  it('returns an empty decision without a network call when criteria empty', async () => {
+  it('returns an empty decision without a network call when criteria are empty', async () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', fetchMock);
     const result = await jev.call(
@@ -250,17 +196,13 @@ describe('jev adapter', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('throws on non-ok response', async () => {
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response('bad', { status: 401 })));
+  it.each<[string, Response, string]>([
+    ['non-ok response', new Response('bad', { status: 401 }), 'Jev error 401: bad'],
+    ['missing answers', new Response(JSON.stringify({}), { status: 200 }), 'no answers'],
+  ])('throws on %s', async (_label, response, message) => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => response));
     await expect(
       jev.call(cfg, 'key', sched(), meta, new AbortController().signal),
-    ).rejects.toThrow('Jev error 401');
-  });
-
-  it('throws when response has no answers', async () => {
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(JSON.stringify({}), { status: 200 })));
-    await expect(
-      jev.call(cfg, 'key', sched(), meta, new AbortController().signal),
-    ).rejects.toThrow('no answers');
+    ).rejects.toThrow(message);
   });
 });

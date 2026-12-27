@@ -1,49 +1,35 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addTempAllows, loadTempAllows, saveTempAllows, pruneTempAllows } from './temp-allows';
 import type { TempAllow } from './types';
+import { stubLocalStorage } from './test-utils';
 
-const store = new Map<string, unknown>();
+let storage: ReturnType<typeof stubLocalStorage>;
+
 beforeEach(() => {
-  store.clear();
-  vi.stubGlobal('chrome', {
-    storage: {
-      local: {
-        async get(key: string) {
-          return { [key]: store.get(key) };
-        },
-        async set(obj: Record<string, unknown>) {
-          for (const [k, v] of Object.entries(obj)) store.set(k, v);
-        },
-        async remove(key: string) {
-          store.delete(key);
-        },
-      },
-    },
-  });
+  storage = stubLocalStorage();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('loadTempAllows', () => {
-  it('returns an empty map when nothing is stored', async () => {
-    await expect(loadTempAllows()).resolves.toEqual({});
-  });
-
-  it('returns an empty map when the stored value is not an object', async () => {
-    store.set('tempAllows', 'nope');
-    await expect(loadTempAllows()).resolves.toEqual({});
-  });
-
-  it('ignores a non-list video entry', async () => {
-    store.set('tempAllows', { vid1: { scheduleId: 's1', windowEndTs: 123 } });
+  it.each([
+    ['nothing stored', undefined],
+    ['non-object value', 'nope'],
+    ['non-list video entry', { vid1: { scheduleId: 's1', windowEndTs: 123 } }],
+  ])('returns an empty map for %s', async (_label, stored) => {
+    if (stored !== undefined) storage.store.set('tempAllows', stored);
     await expect(loadTempAllows()).resolves.toEqual({});
   });
 
   it('keeps valid lists and drops invalid entries', async () => {
-    store.set('tempAllows', {
+    storage.store.set('tempAllows', {
       vid1: [
         { scheduleId: 's1', windowEndTs: 1 },
         { scheduleId: 's2', windowEndTs: 2 },
       ],
-      bad: [{ scheduleId: 's1' }],
+      badEntry: [{ scheduleId: 's1' }],
     });
     await expect(loadTempAllows()).resolves.toEqual({
       vid1: [
@@ -55,46 +41,24 @@ describe('loadTempAllows', () => {
 });
 
 describe('addTempAllows', () => {
-  it('adds an entry for every schedule open now', () => {
+  it('merges open schedules while keeping live entries and dropping stale ones', () => {
     const now = 1_000_000;
-    const merged = addTempAllows(
-      [],
+    expect(addTempAllows(
+      [
+        { scheduleId: 'later', windowEndTs: now + 500_000 },
+        { scheduleId: 'a', windowEndTs: now + 1 },
+        { scheduleId: 'expired', windowEndTs: now - 1 },
+      ],
       [
         { scheduleId: 'a', windowEndTs: now + 60_000 },
         { scheduleId: 'b', windowEndTs: now + 120_000 },
       ],
       now,
-    );
-    expect(merged).toEqual([
+    )).toEqual([
+      { scheduleId: 'later', windowEndTs: now + 500_000 },
       { scheduleId: 'a', windowEndTs: now + 60_000 },
       { scheduleId: 'b', windowEndTs: now + 120_000 },
     ]);
-  });
-
-  it('keeps live entries for schedules that are not open now', () => {
-    const now = 1_000_000;
-    const merged = addTempAllows(
-      [{ scheduleId: 'later', windowEndTs: now + 500_000 }],
-      [{ scheduleId: 'a', windowEndTs: now + 60_000 }],
-      now,
-    );
-    expect(merged).toEqual([
-      { scheduleId: 'later', windowEndTs: now + 500_000 },
-      { scheduleId: 'a', windowEndTs: now + 60_000 },
-    ]);
-  });
-
-  it('replaces a live entry for the same schedule and drops expired ones', () => {
-    const now = 1_000_000;
-    const merged = addTempAllows(
-      [
-        { scheduleId: 'a', windowEndTs: now + 1 },
-        { scheduleId: 'expired', windowEndTs: now - 1 },
-      ],
-      [{ scheduleId: 'a', windowEndTs: now + 60_000 }],
-      now,
-    );
-    expect(merged).toEqual([{ scheduleId: 'a', windowEndTs: now + 60_000 }]);
   });
 });
 
@@ -127,9 +91,10 @@ describe('pruneTempAllows', () => {
       a: [{ scheduleId: 's1', windowEndTs: now + 60_000 }],
     };
     await saveTempAllows(allows);
+    storage.set.mockClear();
 
     await pruneTempAllows(now);
 
-    await expect(loadTempAllows()).resolves.toEqual(allows);
+    expect(storage.set).not.toHaveBeenCalled();
   });
 });

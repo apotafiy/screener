@@ -65,7 +65,7 @@ export function App() {
   const [savedSettings, setSavedSettings] = useState<Settings | null>(null);
   const [savedApiKey, setSavedApiKey] = useState('');
   const [savedFallbackApiKey, setSavedFallbackApiKey] = useState('');
-  const [activeSection, setActiveSection] = useState<SectionId>(SectionId.Provider);
+  const [activeSection, setActiveSection] = useState<SectionId>(SectionId.Schedules);
   const [toast, setToast] = useState<{
     message: string;
     kind: ToastKind;

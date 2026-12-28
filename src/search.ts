@@ -27,6 +27,10 @@ export interface SearchVideo {
   publishedTime?: string;
   /** Localized duration such as "49:40". */
   duration?: string;
+  /** Description snippet shown on native result cards. */
+  description?: string;
+  /** True when YouTube marks the channel as verified. */
+  channelVerified?: boolean;
   /**
    * Exact menu action that queues this video. Contains the playback config the
    * miniplayer needs, so it must not be reconstructed from the video id.
@@ -44,6 +48,16 @@ export interface SearchChannel {
   channelId: string;
   name: string;
   thumbnailUrl?: string;
+  /** Localized handle such as "@coreyms". */
+  handle?: string;
+  /** Localized subscriber text such as "1.57M subscribers". */
+  subscriberCount?: string;
+  /** Localized video count text such as "1,234 videos". */
+  videoCount?: string;
+  /** Description snippet shown on native result cards. */
+  description?: string;
+  /** True when YouTube marks the channel as verified. */
+  channelVerified?: boolean;
 }
 
 /** A Shorts result from a grid shelf. */
@@ -71,6 +85,10 @@ export interface SearchPlaylist {
   /** Localized count such as "44 videos". */
   videoCount?: string;
   thumbnailUrl?: string;
+  /** Description shown in the metadata row of the playlist card. */
+  description?: string;
+  /** True when YouTube marks the playlist channel as verified. */
+  channelVerified?: boolean;
 }
 
 /** Any renderable search result. */
@@ -118,11 +136,14 @@ const handledResultModuleKeys = new Set([
   'videoRenderer',
   'channelRenderer',
   'gridShelfViewModel',
+  'shortsLockupViewModel',
 ]);
 /** Renderer keys already reported to the console this page lifetime. */
 const warnedUnknownModules = new Set<string>();
 /** Matches localized playlist count strings such as "44 videos". */
 const PLAYLIST_COUNT_RE = /^\d[\d.,KMB]*\s*videos?$/i;
+const METADATA_ROW_BYLINE = 'METADATA_ROW_CONTENT_TYPE_BYLINE';
+const METADATA_ROW_DESCRIPTION = 'METADATA_ROW_CONTENT_TYPE_DESCRIPTION';
 
 /** Options for fetching a search page. */
 export interface FetchSearchOptions {
@@ -289,18 +310,21 @@ function parseEntry(entry: unknown, unknownModuleKeys: Set<string>): SearchItem[
   if (playlist) return [playlist];
 
   if (entry.gridShelfViewModel !== undefined) {
-    return parseShortsShelf(entry.gridShelfViewModel);
+    return parseShortsShelf(entry.gridShelfViewModel, unknownModuleKeys);
   }
 
-  // Record unknown renderer-shaped keys so shape drift is visible and the UI
-  // can offer the native page instead of claiming "No results found".
+  recordUnknownModules(entry, unknownModuleKeys);
+  return [];
+}
+
+/** Records unknown renderer/view-model keys for drift diagnostics. */
+function recordUnknownModules(entry: unknown, unknownModuleKeys: Set<string>): void {
+  if (!isRecord(entry)) return;
   for (const key of Object.keys(entry)) {
     if (!/Renderer$|ViewModel$/.test(key)) continue;
     if (ignoredModuleKeys.has(key) || handledResultModuleKeys.has(key)) continue;
     unknownModuleKeys.add(key);
   }
-
-  return [];
 }
 
 /** Parses a videoRenderer and its menu-based actions. */
@@ -320,6 +344,8 @@ function parseVideo(renderer: unknown): SearchVideo | null {
   const queueCommand = findQueueCommand(renderer, videoId);
   const downloadEndpoint = findDownloadEndpoint(renderer, videoId);
   const shareEndpoint = findShareEndpoint(renderer, videoId);
+  const description = videoDescription(renderer);
+  const channelVerified = hasVerifiedOwnerBadge(renderer.ownerBadges);
 
   return {
     kind: 'video',
@@ -332,6 +358,8 @@ function parseVideo(renderer: unknown): SearchVideo | null {
     ...(viewCount ? { viewCount } : {}),
     ...(publishedTime ? { publishedTime } : {}),
     ...(duration ? { duration } : {}),
+    ...(description ? { description } : {}),
+    ...(channelVerified ? { channelVerified: true } : {}),
     ...(queueCommand ? { queueCommand } : {}),
     ...(downloadEndpoint ? { downloadEndpoint } : {}),
     ...(shareEndpoint ? { shareEndpoint } : {}),
@@ -397,6 +425,8 @@ function parsePlaylist(lockup: unknown): SearchPlaylist | null {
   );
   const channel = playlistChannel(lockup);
   const videoCount = playlistVideoCount(lockup);
+  const description = playlistDescription(lockup);
+  const channelVerified = playlistVerified(lockup);
 
   return {
     kind: 'playlist',
@@ -405,20 +435,36 @@ function parsePlaylist(lockup: unknown): SearchPlaylist | null {
     channel,
     ...(videoCount ? { videoCount } : {}),
     ...(thumbnail ? { thumbnailUrl: thumbnail } : {}),
+    ...(description ? { description } : {}),
+    ...(channelVerified ? { channelVerified: true } : {}),
   };
 }
 
-/** Reads the first metadata part that is not the "Playlist" tag or a count. */
+/** Returns the byline rows, or all non-description rows for legacy layouts. */
+function playlistBylineCandidateRows(lockup: Record<string, unknown>): unknown[] {
+  const rows = playlistMetadataRows(lockup);
+  const bylineRows = rows.filter((row) => playlistRowContentType(row) === METADATA_ROW_BYLINE);
+  return bylineRows.length > 0
+    ? bylineRows
+    : rows.filter((row) => playlistRowContentType(row) !== METADATA_ROW_DESCRIPTION);
+}
+
+/** Reads the playlist/channel byline, preferring the typed byline metadata row. */
 function playlistChannel(lockup: Record<string, unknown>): string {
-  for (const text of playlistMetadataTexts(lockup)) {
-    if (/^playlist$/i.test(text)) continue;
-    if (PLAYLIST_COUNT_RE.test(text)) continue;
-    return text;
+  const candidateRows = playlistBylineCandidateRows(lockup);
+  for (const row of candidateRows) {
+    for (const part of playlistRowParts(row)) {
+      const text = playlistPartText(part);
+      if (!text) continue;
+      if (/^playlist$/i.test(text)) continue;
+      if (PLAYLIST_COUNT_RE.test(text)) continue;
+      return text;
+    }
   }
   return '';
 }
 
-/** Reads the localized "44 videos" count from badges or metadata rows. */
+/** Reads the localized "44 videos" count from badges or non-description metadata rows. */
 function playlistVideoCount(lockup: Record<string, unknown>): string | undefined {
   const badge = playlistBadgeText(lockup);
   if (badge && /video/i.test(badge)) return badge;
@@ -427,8 +473,8 @@ function playlistVideoCount(lockup: Record<string, unknown>): string | undefined
   return playlistMetadataTexts(lockup).find((text) => PLAYLIST_COUNT_RE.test(text));
 }
 
-/** Flattens playlist metadata rows into plain text values. */
-function playlistMetadataTexts(lockup: Record<string, unknown>): string[] {
+/** Returns a playlist lockup's structured metadata rows. */
+function playlistMetadataRows(lockup: Record<string, unknown>): unknown[] {
   const rows = getPath(lockup, [
     'metadata',
     'lockupMetadataViewModel',
@@ -436,18 +482,73 @@ function playlistMetadataTexts(lockup: Record<string, unknown>): string[] {
     'contentMetadataViewModel',
     'metadataRows',
   ]);
-  if (!Array.isArray(rows)) return [];
+  return Array.isArray(rows) ? rows : [];
+}
 
+/** Reads metadata parts from a row, including extension-nested layouts. */
+function playlistRowParts(row: unknown): unknown[] {
+  const direct = getPath(row, ['metadataParts']);
+  if (Array.isArray(direct)) return direct;
+  const nested = getPath(row, ['lockupContentMetadataRowExtension', 'metadataParts']);
+  return Array.isArray(nested) ? nested : [];
+}
+
+/** Reads the typed content kind of a structured metadata row. */
+function playlistRowContentType(row: unknown): string | undefined {
+  return nonEmptyString(getPath(row, ['lockupContentMetadataRowExtension', 'contentType']));
+}
+
+/** Reads the text content of one playlist metadata part. */
+function playlistPartText(part: unknown): string {
+  const content = nonEmptyString(getPath(part, ['text', 'content']))?.trim();
+  if (content) return content;
+  return extractText(getPath(part, ['text']));
+}
+
+/** Flattens non-description playlist metadata rows into plain text values. */
+function playlistMetadataTexts(lockup: Record<string, unknown>): string[] {
   const texts: string[] = [];
-  for (const row of rows) {
-    const parts = getPath(row, ['metadataParts']);
-    if (!Array.isArray(parts)) continue;
-    for (const part of parts) {
-      const text = nonEmptyString(getPath(part, ['text', 'content']));
+  for (const row of playlistMetadataRows(lockup)) {
+    if (playlistRowContentType(row) === METADATA_ROW_DESCRIPTION) continue;
+    for (const part of playlistRowParts(row)) {
+      const text = playlistPartText(part);
       if (text) texts.push(text);
     }
   }
   return texts;
+}
+
+/** Reads the explicit description row of a playlist lockup, if present. */
+function playlistDescription(lockup: Record<string, unknown>): string | undefined {
+  for (const row of playlistMetadataRows(lockup)) {
+    if (playlistRowContentType(row) !== METADATA_ROW_DESCRIPTION) continue;
+    const description = playlistRowParts(row)
+      .map(playlistPartText)
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    if (description) return description;
+  }
+  return undefined;
+}
+
+/** Detects a verified-check icon on a playlist metadata part. */
+function metadataPartVerified(part: unknown): boolean {
+  const icon = getPath(part, ['icon']) ?? getPath(part, ['text', 'icon']);
+  if (!isRecord(icon)) return false;
+  if (isVerifiedLabel(nonEmptyString(icon.accessibilityLabel))) return true;
+  if (isVerifiedLabel(nonEmptyString(getPath(icon, ['accessibilityData', 'label'])))) return true;
+  return nonEmptyString(icon.name) === 'CHECK_CIRCLE_FILLED';
+}
+
+/** True when a playlist's byline/channel metadata part is verified. */
+function playlistVerified(lockup: Record<string, unknown>): boolean {
+  for (const row of playlistBylineCandidateRows(lockup)) {
+    for (const part of playlistRowParts(row)) {
+      if (metadataPartVerified(part)) return true;
+    }
+  }
+  return false;
 }
 
 /** Reads the first thumbnail badge text (usually the video count). */
@@ -482,12 +583,59 @@ function parseChannel(renderer: unknown): SearchChannel | null {
   if (!channelId) return null;
 
   const thumbnail = extractThumbnailUrl(renderer.thumbnail);
+  const statsTexts = [
+    extractText(renderer.subscriberCountText),
+    extractText(renderer.videoCountText),
+  ].filter(Boolean);
+  const statChunks = splitTextChunks(statsTexts);
+  const subscriberCount = statChunks.find((text) => /subscriber/i.test(text));
+  const videoCount = statChunks.find(
+    (text) => /video/i.test(text) && text !== subscriberCount,
+  );
+  const handleTexts = splitTextChunks([
+    ...statsTexts,
+    extractText(renderer.shortBylineText),
+    extractText(renderer.longBylineText),
+  ]);
+  const handle =
+    channelHandleFromTexts(handleTexts) ??
+    channelHandleFromCanonicalUrl(
+      getPath(renderer, ['navigationEndpoint', 'browseEndpoint', 'canonicalBaseUrl']),
+    );
+  const description = extractText(renderer.descriptionSnippet) || undefined;
+  const channelVerified = hasVerifiedOwnerBadge(renderer.ownerBadges);
+
   return {
     kind: 'channel',
     channelId,
     name: extractText(renderer.title) || 'Unknown channel',
     ...(thumbnail ? { thumbnailUrl: thumbnail } : {}),
+    ...(handle ? { handle } : {}),
+    ...(subscriberCount ? { subscriberCount } : {}),
+    ...(videoCount ? { videoCount } : {}),
+    ...(description ? { description } : {}),
+    ...(channelVerified ? { channelVerified: true } : {}),
   };
+}
+
+/** Splits combined stat/byline strings on YouTube's bullet separators. */
+function splitTextChunks(texts: string[]): string[] {
+  return texts
+    .flatMap((text) => text.split(/[\u00b7\u2022]/))
+    .map((chunk) => chunk.trim())
+    .filter(Boolean);
+}
+
+/** Reads a channel handle from the first text chunk that starts with "@". */
+function channelHandleFromTexts(texts: string[]): string | undefined {
+  return texts.find((text) => text.startsWith('@'));
+}
+
+/** Reads "@handle" from a canonical "/@handle" channel URL. */
+function channelHandleFromCanonicalUrl(value: unknown): string | undefined {
+  const url = nonEmptyString(value);
+  if (!url || !url.startsWith('/@')) return undefined;
+  return url.slice(1);
 }
 
 /** Parses a Shorts lockup, including stats and sheet-menu actions. */
@@ -631,8 +779,8 @@ function findDownloadEndpoint(
   return undefined;
 }
 
-/** Parses every Short in one gridShelfViewModel. */
-function parseShortsShelf(shelf: unknown): SearchShort[] {
+/** Parses every Short in one gridShelfViewModel and reports unknown child shapes. */
+function parseShortsShelf(shelf: unknown, unknownModuleKeys: Set<string>): SearchShort[] {
   const contents = getPath(shelf, ['contents']);
   if (!Array.isArray(contents)) return [];
 
@@ -640,6 +788,7 @@ function parseShortsShelf(shelf: unknown): SearchShort[] {
   for (const entry of contents) {
     const short = parseShort(getPath(entry, ['shortsLockupViewModel']));
     if (short) shorts.push(short);
+    else recordUnknownModules(entry, unknownModuleKeys);
   }
   return shorts;
 }
@@ -688,6 +837,37 @@ function shortTitleFromAccessibility(text: string | undefined): string | undefin
     .replace(/\s+-\s+play Short$/i, '')
     .trim();
   return title ? title : undefined;
+}
+
+/** Reads the description snippet from detailed metadata or the fallback field. */
+function videoDescription(renderer: Record<string, unknown>): string | undefined {
+  const snippets = renderer.detailedMetadataSnippets;
+  if (Array.isArray(snippets)) {
+    const detailed = extractText(getPath(snippets[0], ['snippetText']));
+    if (detailed) return detailed;
+  }
+  return extractText(renderer.descriptionSnippet) || undefined;
+}
+
+/** True when a badge label/tooltip is the Verified marker. */
+function isVerifiedLabel(value: string | undefined): boolean {
+  return value !== undefined && value.trim().toLowerCase() === 'verified';
+}
+
+/** Detects a verified metadata badge on a video or channel renderer. */
+function hasVerifiedOwnerBadge(ownerBadges: unknown): boolean {
+  if (!Array.isArray(ownerBadges)) return false;
+  for (const badge of ownerBadges) {
+    const renderer = getPath(badge, ['metadataBadgeRenderer']);
+    if (!isRecord(renderer)) continue;
+    if (nonEmptyString(renderer.style) === 'BADGE_STYLE_TYPE_VERIFIED') return true;
+    if (isVerifiedLabel(nonEmptyString(renderer.tooltip))) return true;
+    if (isVerifiedLabel(nonEmptyString(getPath(renderer, ['accessibilityData', 'label'])))) {
+      return true;
+    }
+    if (isVerifiedLabel(nonEmptyString(renderer.accessibilityLabel))) return true;
+  }
+  return false;
 }
 
 /** Reads `simpleText` or the concatenated `runs` used by search renderers. */

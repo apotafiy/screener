@@ -9,9 +9,9 @@ import type {
   ContentRequest,
   PlayerMetadataResponse,
   VideoMetadata,
-} from '../types';
-import { MessageType, Verdict } from '../types';
-import { fetchMetadataFromPlayer } from '../youtube';
+} from '../../types';
+import { MessageType, Verdict } from '../../types';
+import { fetchMetadataFromPlayer } from '../../youtube';
 
 enum OverlayKind {
   Checking = 'checking',

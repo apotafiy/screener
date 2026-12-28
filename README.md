@@ -108,7 +108,7 @@ Export downloads your settings as JSON (API key excluded by design). Import repl
 ### Script Lifecycles
 
 - **`background/service-worker.ts`** — the MV3 background service worker. One instance runs per browser session (not per tab), woken on demand by messages and alarms, and shut down by Chrome when idle.
-- **`content/gate.ts`** — injected fresh into every YouTube tab at `document_start`, and re-runs its checks on every SPA navigation to a new video within that tab.
+- **`content/watch-page/index.ts`** — injected fresh into every YouTube tab at `document_start`, and re-runs its checks on every SPA navigation to a new video within that tab.
 - **`options/*`** and **`popup/*`** — only load when their respective page is opened (the Options page, or the toolbar popup).
 
 ```
@@ -134,10 +134,14 @@ src/
     service-worker.ts   # Full decision pipeline, message routing, badge, alarms
     page-actions.ts   # Main-world page-action injection, validation, routing
   content/
-    index.ts      # Single IIFE entry: gate + search results UI
-    gate.ts       # Overlay, playback suppression, SPA nav, countdown
-    search-ui.ts  # Search results controller, mount/lifecycle, screening queue
-    search-cards.ts # Search results view, cards, menu, SearchViewActions seam
+    index.ts      # Single IIFE entry: watch page + search results UI
+    watch-page/
+      index.ts    # Overlay, playback suppression, SPA nav, countdown
+    search/
+      index.ts    # Search results controller, mount/lifecycle, screening queue
+      cards.ts    # Search results view, cards, menu, SearchViewActions seam
+      carousel.ts # Carousel state helpers
+      dom.ts      # Minimal DOM element builder
   search.ts       # Search fetch + parser for results and menu actions
   options/
     main.tsx      # React entry point

@@ -34,30 +34,42 @@ import type {
   ShareVideoResponse,
   ScreenVideoRequest,
   ScreenVideoResponse,
-} from '../types';
-import { EvaluationSource, MessageType, Verdict } from '../types';
+} from '../../types';
+import { EvaluationSource, MessageType, Verdict } from '../../types';
 import type {
   SearchChannel,
+  SearchItem,
   SearchPage,
   SearchPlaylist,
   SearchShort,
   SearchVideo,
-} from '../search';
-import { fetchSearchPage, searchItemKey, takeUnseenSearchItems } from '../search';
-import { SaveToWatchLaterResult, saveToWatchLater } from '../actions';
-import { fetchReportEndpoint } from '../report';
+} from '../../search';
+import { fetchSearchPage, searchItemKey } from '../../search';
+import { SaveToWatchLaterResult, saveToWatchLater } from '../../actions';
+import { fetchReportEndpoint } from '../../report';
 import { el } from './dom';
+import {
+  carouselEmptyNotice,
+  isCarouselArrowDisabled,
+  isCarouselAtEnd,
+  isCarouselAtStart,
+  isCarouselNextHidden,
+  isCarouselPrevHidden,
+  videoEmptyNotice,
+} from './carousel';
 import {
   buildView,
   channelCard,
   closeMenu,
   mediaCard,
   playlistCard,
+  type CarouselCategoryElements,
+  type CarouselKind,
   type SearchViewActions,
   type ScreenableItem,
   type SearchViewElements,
-} from './search-cards';
-import searchCss from '../../public/search-ui.css?raw';
+} from './cards';
+import searchCss from '../../../public/search-ui.css?raw';
 
 const SEARCH_UI_HOST_ID = 'screener-search-results';
 /** How often schedule status is rechecked while on results. */
@@ -78,21 +90,39 @@ interface SearchRunState {
   searchTerm: string;
   videos: SearchVideo[];
   shorts: SearchShort[];
-  seenItemKeys: Set<string>;
+  seenItemKeys: Map<string, SearchItem['kind']>;
   cardElements: Map<string, HTMLElement>;
   screeningQueue: ScreenableItem[];
   inFlightScreenings: number;
   screeningTotal: number;
   screeningCompleted: number;
+  pendingShortScreenings: number;
+  pendingVideoScreenings: number;
+  /** Set after a page adds Shorts so we can notice when none pass screening. */
+  awaitingShortsPageOutcome: boolean;
+  shortsCardsBeforeLoad: number;
+  /** Set after a page adds videos so we can notice when none pass screening. */
+  awaitingVideosPageOutcome: boolean;
+  videosCardsBeforeLoad: number;
+  videosNotice?: string;
   blockedCount: number;
   continuationToken?: string;
   isLoadingPage: boolean;
   hasLoadedFirstPage: boolean;
   hasFailed: boolean;
+  /** True when YouTube legitimately returned no result items on page one. */
+  noResults: boolean;
   hasLoadMoreError: boolean;
   isAutoLoadPaused: boolean;
   consecutiveEmptyPages: number;
   loadedPageCount: number;
+  /** Empty-page notice shown under each carousel after a page adds no items of that kind. */
+  shortsNotice?: string;
+  playlistsNotice?: string;
+  /** True once the automatic load-more checks after the initial page have settled. */
+  initialAutoLoadsDone: boolean;
+  /** Restore keyboard focus to Load more once it reappears after loading. */
+  restoreLoadMoreFocus: boolean;
   isDestroyed: boolean;
 }
 
@@ -266,6 +296,7 @@ function mount(searchTerm: string): void {
     primary.append(newHostElement);
     searchHostElement = newHostElement;
     searchViewElements = newViewElements;
+    attachCarouselScrollListeners(newViewElements);
     searchRunState = createSearchRunState(searchTerm);
 
     autoLoadObserver = new IntersectionObserver(
@@ -292,26 +323,53 @@ function mount(searchTerm: string): void {
   }
 }
 
+/** Refreshes carousel arrow state as the user scrolls to an overflow edge. */
+function attachCarouselScrollListeners(view: SearchViewElements): void {
+  for (const category of [view.shortsCategory, view.playlistsCategory]) {
+    let frame = 0;
+    category.viewportElement.addEventListener(
+      'scroll',
+      () => {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (searchRunState && searchViewElements === view) updateView();
+        });
+      },
+      { passive: true },
+    );
+  }
+}
+
 /** Creates fresh mutable state for one mounted search term. */
 function createSearchRunState(searchTerm: string): SearchRunState {
   return {
     searchTerm,
     videos: [],
     shorts: [],
-    seenItemKeys: new Set(),
+    seenItemKeys: new Map(),
     cardElements: new Map(),
     screeningQueue: [],
     inFlightScreenings: 0,
     screeningTotal: 0,
     screeningCompleted: 0,
+    pendingShortScreenings: 0,
+    pendingVideoScreenings: 0,
+    awaitingShortsPageOutcome: false,
+    shortsCardsBeforeLoad: 0,
+    awaitingVideosPageOutcome: false,
+    videosCardsBeforeLoad: 0,
     blockedCount: 0,
     isLoadingPage: true,
     hasLoadedFirstPage: false,
     hasFailed: false,
+    noResults: false,
     hasLoadMoreError: false,
     isAutoLoadPaused: false,
     consecutiveEmptyPages: 0,
     loadedPageCount: 0,
+    initialAutoLoadsDone: false,
+    restoreLoadMoreFocus: false,
     isDestroyed: false,
   };
 }
@@ -494,6 +552,12 @@ const searchViewActions: SearchViewActions = {
   loadMoreResults: () => {
     void loadMorePage();
   },
+  carouselNext: (kind) => {
+    handleCarouselNext(kind);
+  },
+  carouselPrev: (kind) => {
+    handleCarouselPrev(kind);
+  },
   addToQueue,
   downloadVideo,
   saveToWatchLater: saveItemToWatchLater,
@@ -556,41 +620,104 @@ function renderPlaylist(playlist: SearchPlaylist): void {
   searchRunState.cardElements.set(searchItemKey(playlist), card);
 }
 
-/** Recomputes section visibility, status text, busy flags, and footer state. */
+/** Updates one carousel's next arrow and empty-page notice from current DOM/state. */
+function updateCarousel(
+  category: CarouselCategoryElements,
+  cardCount: number,
+  notice: string | undefined,
+): void {
+  if (!searchRunState) return;
+  const hasContinuation =
+    searchRunState.continuationToken !== undefined && searchRunState.continuationToken !== '';
+  const viewport = category.viewportElement;
+  viewport.hidden = cardCount === 0;
+  const hasOverflow = viewport.scrollWidth > viewport.clientWidth + 2;
+  const atEnd = isCarouselAtEnd(viewport.scrollLeft, viewport.clientWidth, viewport.scrollWidth);
+  const atStart = isCarouselAtStart(viewport.scrollLeft);
+  category.nextButton.hidden = isCarouselNextHidden({
+    cardCount,
+    hasContinuation,
+    hasOverflow,
+    hasFailed: searchRunState.hasFailed,
+    atEnd,
+  });
+  category.prevButton.hidden = isCarouselPrevHidden({
+    cardCount,
+    hasFailed: searchRunState.hasFailed,
+    atStart,
+  });
+  category.nextButton.disabled = isCarouselArrowDisabled({
+    isLoadingPage: searchRunState.isLoadingPage,
+    screeningPending: searchRunState.screeningCompleted < searchRunState.screeningTotal,
+  });
+  category.noticeElement.hidden = !notice;
+  const noticeText = notice ?? '';
+  if (category.noticeElement.textContent !== noticeText) {
+    category.noticeElement.textContent = noticeText;
+  }
+}
+
+/** Recomputes section visibility, status text, busy flags, carousel arrows, and footer state. */
 function updateView(): void {
   if (!searchRunState || !searchViewElements) return;
 
-  const mediaCards = searchViewElements.videosCategory.cardListElement.childElementCount + searchViewElements.shortsCategory.cardListElement.childElementCount;
+  const shortsCards = searchViewElements.shortsCategory.cardListElement.childElementCount;
+  const playlistCards = searchViewElements.playlistsCategory.cardListElement.childElementCount;
+  const videoCards = searchViewElements.videosCategory.cardListElement.childElementCount;
+  const mediaCards = videoCards + shortsCards;
   const screening = searchRunState.screeningCompleted < searchRunState.screeningTotal;
   const busy = searchRunState.isLoadingPage || screening;
+  const shortsBlockedEmpty =
+    shortsCards === 0 &&
+    searchRunState.shorts.length > 0 &&
+    searchRunState.pendingShortScreenings === 0 &&
+    searchRunState.initialAutoLoadsDone &&
+    !searchRunState.hasFailed;
+  const videosBlockedEmpty =
+    videoCards === 0 &&
+    searchRunState.videos.length > 0 &&
+    searchRunState.pendingVideoScreenings === 0 &&
+    searchRunState.initialAutoLoadsDone &&
+    !searchRunState.hasFailed;
+  const videosNoticeText = searchRunState.initialAutoLoadsDone
+    ? videosBlockedEmpty
+      ? (searchRunState.videosNotice ?? 'No videos matched your filter.')
+      : searchRunState.videosNotice
+    : undefined;
 
-  searchViewElements.videosCategory.categoryElement.hidden = searchViewElements.videosCategory.cardListElement.childElementCount === 0;
-  searchViewElements.shortsCategory.categoryElement.hidden = searchViewElements.shortsCategory.cardListElement.childElementCount === 0;
-  searchViewElements.playlistsCategory.categoryElement.hidden = searchViewElements.playlistsCategory.cardListElement.childElementCount === 0;
+  searchViewElements.videosCategory.categoryElement.hidden = videoCards === 0 && !videosNoticeText;
+  searchViewElements.videosNotice.hidden = !videosNoticeText;
+  if (videosNoticeText && searchViewElements.videosNotice.textContent !== videosNoticeText) {
+    searchViewElements.videosNotice.textContent = videosNoticeText;
+  }
+  searchViewElements.shortsCategory.categoryElement.hidden =
+    shortsCards === 0 && !shortsBlockedEmpty;
+  searchViewElements.playlistsCategory.categoryElement.hidden = playlistCards === 0;
   searchViewElements.channelsCategory.categoryElement.hidden = searchViewElements.channelsCategory.cardListElement.childElementCount === 0;
 
   // aria-busy goes on the lists, not the root: the live status is a sibling
   // here, but a busy ancestor would defer its announcement.
   searchViewElements.videosCategory.cardListElement.setAttribute('aria-busy', busy ? 'true' : 'false');
   searchViewElements.shortsCategory.cardListElement.setAttribute('aria-busy', busy ? 'true' : 'false');
+  searchViewElements.playlistsCategory.cardListElement.setAttribute('aria-busy', busy ? 'true' : 'false');
   searchViewElements.statusMessage.hidden = searchRunState.hasFailed || !busy;
   if (!searchRunState.hasFailed && busy) {
-    searchViewElements.statusMessage.textContent = !searchRunState.hasLoadedFirstPage
-      ? 'Loading results…'
+    const statusLabel = !searchRunState.hasLoadedFirstPage
+      ? 'Loading results'
       : screening
-        ? 'Filtering results…'
-        : 'Loading more results…';
+        ? 'Filtering results'
+        : 'Loading more results';
+    if (searchViewElements.statusText.textContent !== statusLabel) {
+      searchViewElements.statusText.textContent = statusLabel;
+    }
   }
 
-  searchViewElements.emptyMessage.hidden = !(
-    !busy &&
-    searchRunState.hasLoadedFirstPage &&
-    searchRunState.screeningTotal > 0 &&
-    searchRunState.blockedCount > 0 &&
-    mediaCards === 0
-  );
+  searchViewElements.emptyMessage.hidden = searchRunState.hasFailed || !searchRunState.noResults;
   if (!searchViewElements.emptyMessage.hidden) {
-    searchViewElements.emptyMessage.textContent = 'All loaded videos and Shorts were filtered out.';
+    const emptyText = 'No results found.';
+    if (searchViewElements.emptyMessage.textContent !== emptyText) {
+      searchViewElements.emptyMessage.textContent = emptyText;
+    }
   }
 
   if (mediaCards > 0) {
@@ -600,12 +727,32 @@ function updateView(): void {
     searchRunState.isAutoLoadPaused = true;
   }
 
-  searchViewElements.loadMoreButton.hidden = searchRunState.hasFailed || !searchRunState.continuationToken;
-  searchViewElements.loadMoreButton.disabled = searchRunState.isLoadingPage || searchRunState.screeningCompleted < searchRunState.screeningTotal;
+  searchViewElements.loadMoreButton.hidden =
+    searchRunState.hasFailed || !searchRunState.continuationToken || busy;
+  searchViewElements.loadMoreButton.disabled = busy;
+  if (!searchRunState.continuationToken) {
+    searchRunState.restoreLoadMoreFocus = false;
+  }
+  if (
+    searchRunState.restoreLoadMoreFocus &&
+    !searchViewElements.loadMoreButton.hidden &&
+    !searchViewElements.loadMoreButton.disabled
+  ) {
+    searchRunState.restoreLoadMoreFocus = false;
+    searchViewElements.loadMoreButton.focus();
+  }
   searchViewElements.autoLoadSentinel.hidden = !searchRunState.continuationToken || searchRunState.loadedPageCount >= AUTO_LOAD_MAX_PAGES;
 
   searchViewElements.loadMoreErrorNote.hidden = !searchRunState.hasLoadMoreError;
   if (searchRunState.hasLoadMoreError) searchViewElements.loadMoreErrorNote.textContent = 'Could not load more results.';
+
+  const shortsNotice = searchRunState.initialAutoLoadsDone
+    ? shortsBlockedEmpty
+      ? (searchRunState.shortsNotice ?? 'No Shorts matched your filter.')
+      : searchRunState.shortsNotice
+    : undefined;
+  updateCarousel(searchViewElements.shortsCategory, shortsCards, shortsNotice);
+  updateCarousel(searchViewElements.playlistsCategory, playlistCards, searchRunState.playlistsNotice);
 }
 
 // ---------------------------------------------------------------------------
@@ -620,19 +767,22 @@ async function loadFirstPage(): Promise<void> {
   try {
     const page = await fetchSearchPage(active.searchTerm);
     if (active.isDestroyed) return;
-    active.hasLoadedFirstPage = true;
 
     // An empty page with unknown renderers means YouTube changed its response
     // shape; otherwise the search term genuinely had no results.
     if (page.items.length === 0) {
-      active.hasFailed = true;
-      showFallbackPanel(
-        page.unknownRenderers?.length ? 'Could not read search results.' : 'No results found.',
-      );
+      active.hasLoadedFirstPage = true;
+      if (page.unknownRenderers?.length) {
+        active.hasFailed = true;
+        showFallbackPanel('Could not read search results.');
+      } else {
+        active.noResults = true;
+      }
       return;
     }
 
     appendSearchPage(page);
+    active.hasLoadedFirstPage = true;
   } catch (error) {
     if (active.isDestroyed) return;
     console.warn('Screener: search fetch failed', error);
@@ -647,10 +797,64 @@ async function loadFirstPage(): Promise<void> {
   }
 }
 
+/** Item counts returned by one appended page, used for empty-page notices. */
+interface AddedCounts {
+  total: number;
+  videos: number;
+  shorts: number;
+  playlists: number;
+}
+
+/** Respects the OS reduced-motion preference for arrow scrolling. */
+function carouselScrollBehavior(): ScrollBehavior {
+  return typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? 'auto'
+    : 'smooth';
+}
+
+/** Loads the next page when a carousel arrow is clicked, scrolling before paging at the end. */
+function handleCarouselNext(kind: CarouselKind): void {
+  if (!searchRunState || !searchViewElements) return;
+  const category =
+    kind === 'shorts' ? searchViewElements.shortsCategory : searchViewElements.playlistsCategory;
+  const viewport = category.viewportElement;
+  const atEnd = isCarouselAtEnd(viewport.scrollLeft, viewport.clientWidth, viewport.scrollWidth);
+  if (!atEnd) {
+    viewport.scrollBy({
+      left: Math.max(1, Math.round(viewport.clientWidth * 0.85)),
+      behavior: carouselScrollBehavior(),
+    });
+    return;
+  }
+  if (searchRunState.isLoadingPage || searchRunState.screeningCompleted < searchRunState.screeningTotal) {
+    return;
+  }
+  if (!searchRunState.continuationToken) return;
+  void loadMorePage();
+}
+
+/** Scrolls a carousel one view to the left without loading another page. */
+function handleCarouselPrev(kind: CarouselKind): void {
+  if (!searchRunState || !searchViewElements) return;
+  const category =
+    kind === 'shorts' ? searchViewElements.shortsCategory : searchViewElements.playlistsCategory;
+  const viewport = category.viewportElement;
+  if (isCarouselAtStart(viewport.scrollLeft)) return;
+  viewport.scrollBy({
+    left: -Math.max(1, Math.round(viewport.clientWidth * 0.85)),
+    behavior: carouselScrollBehavior(),
+  });
+}
+
 /** Fetches the next continuation page and appends its items. */
 async function loadMorePage(): Promise<void> {
   if (!searchRunState || searchRunState.isLoadingPage || !searchRunState.continuationToken || searchRunState.screeningCompleted < searchRunState.screeningTotal) return;
   const active = searchRunState;
+  active.restoreLoadMoreFocus =
+    searchHostElement?.shadowRoot?.activeElement === searchViewElements?.loadMoreButton;
+  active.awaitingShortsPageOutcome = false;
+  active.awaitingVideosPageOutcome = false;
 
   active.isLoadingPage = true;
   active.hasLoadMoreError = false;
@@ -658,14 +862,53 @@ async function loadMorePage(): Promise<void> {
 
   try {
     const previousToken = active.continuationToken;
+    const previousShorts = active.shorts.length;
+    const previousVideos = active.videos.length;
+    const previousPlaylists =
+      searchViewElements?.playlistsCategory.cardListElement.childElementCount ?? 0;
     const page = await fetchSearchPage(active.searchTerm, { continuation: active.continuationToken });
     if (active.isDestroyed) return;
 
     const added = appendSearchPage(page);
     // A repeated token with no new items would otherwise loop forever.
-    if (added === 0 && page.continuation === previousToken) active.continuationToken = undefined;
+    if (added.total === 0 && page.continuation === previousToken) active.continuationToken = undefined;
+    const hasNextPage =
+      active.continuationToken !== undefined && active.continuationToken !== '';
+    if (added.shorts === 0 && previousShorts > 0) {
+      const visibleShorts =
+        searchViewElements?.shortsCategory.cardListElement.childElementCount ?? 0;
+      active.shortsNotice = carouselEmptyNotice('shorts', hasNextPage && visibleShorts > 0);
+    } else if (added.shorts > 0) {
+      active.awaitingShortsPageOutcome = true;
+      // After append, replacements have already removed any promoted Short cards.
+      active.shortsCardsBeforeLoad =
+        searchViewElements?.shortsCategory.cardListElement.childElementCount ?? 0;
+    }
+    if (added.playlists === 0 && previousPlaylists > 0) {
+      active.playlistsNotice = carouselEmptyNotice('playlists', hasNextPage);
+    }
+    if (added.videos === 0 && previousVideos > 0) {
+      active.videosNotice = videoEmptyNotice(hasNextPage, false);
+    } else if (added.videos > 0) {
+      active.awaitingVideosPageOutcome = true;
+      // After append, replacements have already removed any promoted Short cards.
+      active.videosCardsBeforeLoad =
+        searchViewElements?.videosCategory.cardListElement.childElementCount ?? 0;
+    }
   } catch {
-    if (!active.isDestroyed) active.hasLoadMoreError = true;
+    if (!active.isDestroyed) {
+      active.hasLoadMoreError = true;
+      const errorNotice = 'Could not load more results. Try again.';
+      if ((searchViewElements?.shortsCategory.cardListElement.childElementCount ?? 0) > 0) {
+        active.shortsNotice = errorNotice;
+      }
+      if ((searchViewElements?.playlistsCategory.cardListElement.childElementCount ?? 0) > 0) {
+        active.playlistsNotice = errorNotice;
+      }
+      if (active.videos.length > 0) {
+        active.videosNotice = errorNotice;
+      }
+    }
   } finally {
     if (!active.isDestroyed) {
       active.isLoadingPage = false;
@@ -676,39 +919,103 @@ async function loadMorePage(): Promise<void> {
 }
 
 /**
+ * Promotes a Short to its full video when a later page returns the same id.
+ * The old Short is removed and the video is queued as a fresh screening.
+ */
+function replaceShortWithVideo(video: SearchVideo): void {
+  if (!searchRunState) return;
+  const state = searchRunState;
+  const key = searchItemKey(video);
+  const index = state.shorts.findIndex((short) => short.videoId === video.videoId);
+  if (index === -1) return;
+
+  const [oldShort] = state.shorts.splice(index, 1);
+  if (oldShort) {
+    const card = state.cardElements.get(key);
+    if (card) {
+      closeMenu();
+      card.remove();
+      state.cardElements.delete(key);
+    }
+    const queuedIndex = state.screeningQueue.findIndex(
+      (queued) => searchItemKey(queued) === key,
+    );
+    if (queuedIndex !== -1) {
+      // A queued old Short is replaced one-for-one, so remove its slot too.
+      state.screeningQueue.splice(queuedIndex, 1);
+      state.pendingShortScreenings = Math.max(0, state.pendingShortScreenings - 1);
+      state.screeningTotal = Math.max(0, state.screeningTotal - 1);
+    } else if (!card) {
+      // Finished screening without a card means it was blocked.
+      state.blockedCount = Math.max(0, state.blockedCount - 1);
+    }
+  }
+
+  state.videos.push(video);
+  state.screeningQueue.push(video);
+  state.pendingVideoScreenings += 1;
+  state.screeningTotal += 1;
+  state.seenItemKeys.set(key, 'video');
+}
+
+/**
  * Adds one page of results: channels and playlists render immediately, media
  * items are queued for screening and only appear once approved.
  */
-function appendSearchPage(page: SearchPage): number {
-  if (!searchRunState) return 0;
+function appendSearchPage(page: SearchPage): AddedCounts {
+  const counts: AddedCounts = { total: 0, videos: 0, shorts: 0, playlists: 0 };
+  if (!searchRunState) return counts;
 
-  const freshItems = takeUnseenSearchItems(page.items, searchRunState.seenItemKeys);
-  const added = freshItems.length;
-  for (const item of freshItems) {
+  for (const item of page.items) {
+    const key = searchItemKey(item);
+    const existingKind = searchRunState.seenItemKeys.get(key);
+    if (existingKind) {
+      // A later page can show the full video for an id first seen as a Short.
+      if (existingKind === 'short' && item.kind === 'video') {
+        replaceShortWithVideo(item);
+        counts.total += 1;
+        counts.videos += 1;
+      }
+      continue;
+    }
+    searchRunState.seenItemKeys.set(key, item.kind);
+    counts.total += 1;
+
     if (item.kind === 'channel') {
       renderChannel(item);
       continue;
     }
     if (item.kind === 'playlist') {
+      counts.playlists += 1;
       renderPlaylist(item);
       continue;
     }
 
     searchRunState.isAutoLoadPaused = false;
-    if (item.kind === 'video') searchRunState.videos.push(item);
-    else searchRunState.shorts.push(item);
+    if (item.kind === 'video') {
+      counts.videos += 1;
+      searchRunState.videos.push(item);
+      searchRunState.pendingVideoScreenings += 1;
+    } else {
+      counts.shorts += 1;
+      searchRunState.shorts.push(item);
+      searchRunState.pendingShortScreenings += 1;
+    }
     searchRunState.screeningQueue.push(item);
     searchRunState.screeningTotal += 1;
   }
 
-  if (added > 0) searchRunState.consecutiveEmptyPages = 0;
+  if (counts.shorts > 0) searchRunState.shortsNotice = undefined;
+  if (counts.videos > 0) searchRunState.videosNotice = undefined;
+  if (counts.playlists > 0) searchRunState.playlistsNotice = undefined;
+  if (counts.total > 0) searchRunState.consecutiveEmptyPages = 0;
   else searchRunState.consecutiveEmptyPages += 1;
   searchRunState.loadedPageCount += 1;
 
   searchRunState.continuationToken = page.continuation;
   updateView();
   startQueuedScreenings();
-  return added;
+  return counts;
 }
 
 /** Starts queued screenings up to the in-flight limit. */
@@ -746,7 +1053,7 @@ function screenItem(item: ScreenableItem): void {
     try {
       const blocked =
         response?.type === MessageType.ScreenVideoResult &&
-        response.judgement.verdict === Verdict.Block &&
+        response.judgement?.verdict === Verdict.Block &&
         response.judgement.lowConfidence !== true;
       if (blocked) {
         active.blockedCount += 1;
@@ -759,6 +1066,39 @@ function screenItem(item: ScreenableItem): void {
       // Always release the slot so one failure cannot strand the busy state.
       active.inFlightScreenings -= 1;
       active.screeningCompleted += 1;
+      if (item.kind === 'short') {
+        active.pendingShortScreenings = Math.max(0, active.pendingShortScreenings - 1);
+        if (active.awaitingShortsPageOutcome && active.pendingShortScreenings === 0) {
+          active.awaitingShortsPageOutcome = false;
+          const cardsNow =
+            searchViewElements?.shortsCategory.cardListElement.childElementCount ?? 0;
+          if (cardsNow <= active.shortsCardsBeforeLoad) {
+            const hasNextPage =
+              active.continuationToken !== undefined && active.continuationToken !== '';
+            active.shortsNotice = carouselEmptyNotice(
+              'shorts',
+              hasNextPage && cardsNow > 0,
+              true,
+            );
+          } else {
+            active.shortsNotice = undefined;
+          }
+        }
+      } else {
+        active.pendingVideoScreenings = Math.max(0, active.pendingVideoScreenings - 1);
+        if (active.awaitingVideosPageOutcome && active.pendingVideoScreenings === 0) {
+          active.awaitingVideosPageOutcome = false;
+          const cardsNow =
+            searchViewElements?.videosCategory.cardListElement.childElementCount ?? 0;
+          if (cardsNow <= active.videosCardsBeforeLoad) {
+            const hasNextPage =
+              active.continuationToken !== undefined && active.continuationToken !== '';
+            active.videosNotice = videoEmptyNotice(hasNextPage, true);
+          } else {
+            active.videosNotice = undefined;
+          }
+        }
+      }
       updateView();
       startQueuedScreenings();
       if (active.screeningCompleted >= active.screeningTotal) scheduleAutoLoad(300);
@@ -779,21 +1119,46 @@ function scheduleAutoLoad(delayMs: number): void {
   }, delayMs);
 }
 
+/** Reveals post-screening empty notices only after the initial auto-load chain settles. */
+function markInitialAutoLoadsDone(): void {
+  if (!searchRunState || searchRunState.initialAutoLoadsDone) return;
+  searchRunState.initialAutoLoadsDone = true;
+  updateView();
+}
+
 /**
  * Loads the next page when the sentinel is near the viewport. Guards on all
  * run state so it can be called from the observer and after a page settles.
  */
 function maybeAutoLoad(): void {
   if (!searchRunState || !searchViewElements) return;
-  if (searchRunState.hasFailed || searchRunState.isLoadingPage || searchRunState.hasLoadMoreError || searchRunState.isAutoLoadPaused) return;
-  if (!searchRunState.hasLoadedFirstPage || !searchRunState.continuationToken || searchRunState.consecutiveEmptyPages >= 2) return;
-  if (searchRunState.loadedPageCount >= AUTO_LOAD_MAX_PAGES) return;
+  if (
+    searchRunState.hasFailed ||
+    searchRunState.isLoadingPage ||
+    searchRunState.hasLoadMoreError ||
+    searchRunState.isAutoLoadPaused
+  ) {
+    if (!searchRunState.isLoadingPage) markInitialAutoLoadsDone();
+    return;
+  }
+  if (!searchRunState.hasLoadedFirstPage) return;
   // Wait until the current page is judged, so a fast scroll cannot stack
   // screening work across pages.
   if (searchRunState.screeningCompleted < searchRunState.screeningTotal) return;
+  if (
+    !searchRunState.continuationToken ||
+    searchRunState.consecutiveEmptyPages >= 2 ||
+    searchRunState.loadedPageCount >= AUTO_LOAD_MAX_PAGES
+  ) {
+    markInitialAutoLoadsDone();
+    return;
+  }
 
   const distance = searchViewElements.autoLoadSentinel.getBoundingClientRect().top - window.innerHeight;
-  if (distance > AUTO_LOAD_MARGIN_PX) return;
+  if (distance > AUTO_LOAD_MARGIN_PX) {
+    markInitialAutoLoadsDone();
+    return;
+  }
 
   if (Date.now() - lastAutoLoadAt < AUTO_LOAD_COOLDOWN_MS) {
     scheduleAutoLoad(AUTO_LOAD_COOLDOWN_MS);
@@ -884,7 +1249,7 @@ function showFallbackPanel(messageText = 'Could not load search results.'): void
   const message = el('div', { class: 'sr-inline-note' });
   message.textContent = messageText;
 
-  const retry = el('button', { class: 'sr-load-more-button', type: 'button' });
+  const retry = el('button', { class: 'sr-load-more-button sr-button-primary', type: 'button' });
   retry.textContent = 'Try again';
   retry.addEventListener('click', () => {
     teardown();
@@ -919,6 +1284,9 @@ function start(): void {
     subtree: true,
   });
   window.setInterval(scheduleUiSync, SCHEDULE_POLL_MS);
+  window.addEventListener('resize', () => {
+    if (searchRunState) updateView();
+  });
   scheduleUiSync();
 }
 

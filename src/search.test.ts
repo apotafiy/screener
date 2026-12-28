@@ -338,6 +338,7 @@ describe('parseSearchResponse', () => {
       kind: 'channel',
       channelId: 'UCbbbbbbbbbbbbbbbbbbbbbb',
       name: 'ChanB',
+      handle: '@ChanB',
       // Protocol-relative channel avatars are normalized so <img> accepts them.
       thumbnailUrl: 'https://yt3.ggpht.com/UCbbbbbbbbbbbbbbbbbbbbbb=s88',
     });
@@ -450,6 +451,253 @@ describe('parseSearchResponse', () => {
         thumbnailUrl: 'https://i.ytimg.com/vi/PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/hq720.jpg',
       },
     ]);
+  });
+
+  it('parses video descriptions and verified badges', () => {
+    const entry = videoRenderer('aaaaaaaaaaa', 'Rust video', 'ChanA');
+    Object.assign(entry.videoRenderer as Record<string, unknown>, {
+      detailedMetadataSnippets: [
+        {
+          snippetText: { runs: [{ text: 'Learn ' }, { text: 'Rust today' }] },
+          snippetTextAccessibility: { accessibilityText: 'Hover text to ignore' },
+        },
+      ],
+      descriptionSnippet: { simpleText: 'Fallback snippet' },
+      ownerBadges: [
+        { metadataBadgeRenderer: { style: 'BADGE_STYLE_TYPE_VERIFIED', tooltip: 'Verified' } },
+      ],
+    });
+
+    const page = parseSearchResponse(
+      pageOne([{ itemSectionRenderer: { contents: [entry] } }]),
+    );
+    const item = page.items[0];
+    expect(item?.kind).toBe('video');
+    if (item?.kind !== 'video') throw new Error('expected a video');
+    expect(item.description).toBe('Learn Rust today');
+    expect(item.channelVerified).toBe(true);
+  });
+
+  it('falls back to descriptionSnippet for video descriptions', () => {
+    const entry = videoRenderer('aaaaaaaaaaa', 'Rust video', 'ChanA');
+    Object.assign(entry.videoRenderer as Record<string, unknown>, {
+      detailedMetadataSnippets: [{ snippetText: { simpleText: '   ' } }],
+      descriptionSnippet: { runs: [{ text: 'Fallback ' }, { text: 'snippet' }] },
+    });
+
+    const page = parseSearchResponse(
+      pageOne([{ itemSectionRenderer: { contents: [entry] } }]),
+    );
+    const item = page.items[0];
+    expect(item?.kind).toBe('video');
+    if (item?.kind !== 'video') throw new Error('expected a video');
+    expect(item.description).toBe('Fallback snippet');
+  });
+
+  it('parses channel handle, subscribers, description, and verified badge', () => {
+    const entry = channelRenderer('UCbbbbbbbbbbbbbbbbbbbbbb', 'Corey Schafer');
+    Object.assign(entry.channelRenderer as Record<string, unknown>, {
+      subscriberCountText: { simpleText: '@coreyms' },
+      videoCountText: { simpleText: '1.57M subscribers' },
+      descriptionSnippet: { runs: [{ text: 'Python ' }, { text: 'tutorials' }] },
+      ownerBadges: [
+        {
+          metadataBadgeRenderer: {
+            accessibilityData: { label: 'Verified' },
+          },
+        },
+      ],
+    });
+
+    const page = parseSearchResponse(
+      pageOne([{ itemSectionRenderer: { contents: [entry] } }]),
+    );
+    const item = page.items[0];
+    expect(item?.kind).toBe('channel');
+    if (item?.kind !== 'channel') throw new Error('expected a channel');
+    expect(item.handle).toBe('@coreyms');
+    expect(item.subscriberCount).toBe('1.57M subscribers');
+    expect(item.videoCount).toBeUndefined();
+    expect(item.description).toBe('Python tutorials');
+    expect(item.channelVerified).toBe(true);
+  });
+
+  it('parses channel video count from the generic field layout', () => {
+    const entry = channelRenderer('UCbbbbbbbbbbbbbbbbbbbbbb', 'ChanC');
+    Object.assign(entry.channelRenderer as Record<string, unknown>, {
+      subscriberCountText: { simpleText: '500K subscribers' },
+      videoCountText: { simpleText: '1,234 videos' },
+    });
+    const renderer = entry.channelRenderer as {
+      navigationEndpoint: { browseEndpoint: { canonicalBaseUrl: string } };
+    };
+    renderer.navigationEndpoint.browseEndpoint.canonicalBaseUrl = '/@ChanC';
+
+    const page = parseSearchResponse(
+      pageOne([{ itemSectionRenderer: { contents: [entry] } }]),
+    );
+    const item = page.items[0];
+    expect(item?.kind).toBe('channel');
+    if (item?.kind !== 'channel') throw new Error('expected a channel');
+    expect(item.handle).toBe('@ChanC');
+    expect(item.subscriberCount).toBe('500K subscribers');
+    expect(item.videoCount).toBe('1,234 videos');
+  });
+
+  it('splits combined channel stat and handle chunks', () => {
+    const entry = channelRenderer('UCbbbbbbbbbbbbbbbbbbbbbb', 'Combined');
+    Object.assign(entry.channelRenderer as Record<string, unknown>, {
+      subscriberCountText: {
+        runs: [
+          { text: '@combined' },
+          { text: ' \u00b7 ' },
+          { text: '1.57M subscribers' },
+          { text: ' \u00b7 ' },
+          { text: '1,234 videos' },
+        ],
+      },
+      videoCountText: { simpleText: '1,234 videos' },
+    });
+
+    const page = parseSearchResponse(
+      pageOne([{ itemSectionRenderer: { contents: [entry] } }]),
+    );
+    const item = page.items[0];
+    expect(item?.kind).toBe('channel');
+    if (item?.kind !== 'channel') throw new Error('expected a channel');
+    expect(item.handle).toBe('@combined');
+    expect(item.subscriberCount).toBe('1.57M subscribers');
+    expect(item.videoCount).toBe('1,234 videos');
+  });
+
+  it('parses playlist description, count, and verified channel icon', () => {
+    const entry = playlistLockup(
+      'PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+      'Rust playlist',
+      'Rustacean',
+      'Playlist',
+    );
+    const lockup = entry.lockupViewModel as {
+      metadata: {
+        lockupMetadataViewModel: {
+          metadata: {
+            contentMetadataViewModel: { metadataRows: unknown[] };
+          };
+        };
+      };
+    };
+    lockup.metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows = [
+      {
+        lockupContentMetadataRowExtension: {
+          contentType: 'METADATA_ROW_CONTENT_TYPE_BYLINE',
+        },
+        metadataParts: [
+          {
+            text: { content: 'Rustacean' },
+            icon: { name: 'CHECK_CIRCLE_FILLED', accessibilityLabel: 'Verified' },
+          },
+          { text: { content: 'Playlist' } },
+        ],
+      },
+      {
+        lockupContentMetadataRowExtension: {
+          contentType: 'METADATA_ROW_CONTENT_TYPE_DESCRIPTION',
+        },
+        metadataParts: [{ text: { content: '  Learn Rust from scratch  ' } }],
+      },
+      { metadataParts: [{ text: { content: '44 videos' } }] },
+    ];
+
+    const page = parseSearchResponse(
+      pageOne([{ itemSectionRenderer: { contents: [entry] } }]),
+    );
+    const item = page.items[0];
+    expect(item?.kind).toBe('playlist');
+    if (item?.kind !== 'playlist') throw new Error('expected a playlist');
+    expect(item.channel).toBe('Rustacean');
+    expect(item.videoCount).toBe('44 videos');
+    expect(item.description).toBe('Learn Rust from scratch');
+    expect(item.channelVerified).toBe(true);
+  });
+
+  it('ignores playlist description rows for channel and count extraction', () => {
+    const entry = playlistLockup(
+      'PLzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz',
+      'Playlist with description first',
+      'Playlist',
+      'Playlist',
+    );
+    const lockup = entry.lockupViewModel as {
+      metadata: {
+        lockupMetadataViewModel: {
+          metadata: {
+            contentMetadataViewModel: { metadataRows: unknown[] };
+          };
+        };
+      };
+    };
+    lockup.metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows = [
+      {
+        lockupContentMetadataRowExtension: {
+          contentType: 'METADATA_ROW_CONTENT_TYPE_DESCRIPTION',
+        },
+        metadataParts: [{ text: { content: '44 videos' } }],
+      },
+      {
+        lockupContentMetadataRowExtension: {
+          contentType: 'METADATA_ROW_CONTENT_TYPE_BYLINE',
+        },
+        metadataParts: [{ text: { content: 'Playlist' } }],
+      },
+    ];
+
+    const page = parseSearchResponse(
+      pageOne([{ itemSectionRenderer: { contents: [entry] } }]),
+    );
+    const item = page.items[0];
+    expect(item?.kind).toBe('playlist');
+    if (item?.kind !== 'playlist') throw new Error('expected a playlist');
+    expect(item.channel).toBe('');
+    expect(item.videoCount).toBeUndefined();
+    expect(item.description).toBe('44 videos');
+  });
+
+  it('omits optional metadata properties when absent', () => {
+    const plainChannel = channelRenderer('UCcccccccccccccccccccccc', 'Plain');
+    delete (plainChannel.channelRenderer as Record<string, unknown>).navigationEndpoint;
+
+    const page = parseSearchResponse(
+      pageOne([
+        {
+          itemSectionRenderer: {
+            contents: [
+              videoRenderer('aaaaaaaaaaa', 'Plain video', 'ChanA'),
+              plainChannel,
+              playlistLockup('PLyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy', 'Plain playlist', 'ChanP'),
+            ],
+          },
+        },
+      ]),
+    );
+
+    const [video, channel, playlist] = page.items;
+    expect(video?.kind).toBe('video');
+    if (video?.kind !== 'video') throw new Error('expected a video');
+    expect(video).not.toHaveProperty('description');
+    expect(video).not.toHaveProperty('channelVerified');
+
+    expect(channel?.kind).toBe('channel');
+    if (channel?.kind !== 'channel') throw new Error('expected a channel');
+    expect(channel).not.toHaveProperty('handle');
+    expect(channel).not.toHaveProperty('subscriberCount');
+    expect(channel).not.toHaveProperty('videoCount');
+    expect(channel).not.toHaveProperty('description');
+    expect(channel).not.toHaveProperty('channelVerified');
+
+    expect(playlist?.kind).toBe('playlist');
+    if (playlist?.kind !== 'playlist') throw new Error('expected a playlist');
+    expect(playlist).not.toHaveProperty('description');
+    expect(playlist).not.toHaveProperty('channelVerified');
   });
 
   it('keeps the exact add-to-queue command for the video', () => {
@@ -793,6 +1041,19 @@ describe('parseSearchResponse', () => {
     ]);
 
     expect(parseSearchResponse(data).items).toEqual([]);
+  });
+
+  it('records unknown Shorts shelf child shapes for drift detection', () => {
+    const page = parseSearchResponse(
+      pageOne([
+        {
+          gridShelfViewModel: {
+            contents: [{ brandNewShortsViewModel: { contentId: 'x' } }],
+          },
+        },
+      ]),
+    );
+    expect(page.unknownRenderers).toEqual(['brandNewShortsViewModel']);
   });
 
   it('derives a Short title from accessibility text without splitting on commas', () => {

@@ -5,12 +5,17 @@ import { loadLog, clearLog, summarizeLog } from '../../log';
 import { EvaluationSource, Verdict, VerdictSource } from '../../types';
 
 const SURFACE_LABELS: Record<LogSummarySurface, string> = {
-  [EvaluationSource.Watch]: 'Watch',
-  [EvaluationSource.Search]: 'Search',
-  [EvaluationSource.Trending]: 'Trending',
-  [EvaluationSource.Subscriptions]: 'Subscriptions',
+  [EvaluationSource.Watch]: 'Watch Page',
+  [EvaluationSource.Search]: 'Search Results',
+  [EvaluationSource.Trending]: 'Trending Feed',
+  [EvaluationSource.Subscriptions]: 'Subscriptions Feed',
   unknown: 'Unknown',
 };
+
+function surfaceLabel(surface?: string): string {
+  if (!surface) return '—';
+  return SURFACE_LABELS[surface as LogSummarySurface] ?? capitalize(surface);
+}
 
 /** Local time from year to seconds; the tooltip keeps the locale form. */
 function formatTime(ts: number): string {
@@ -207,19 +212,15 @@ export function LogSection() {
                     <td className="log-schedule" title={e.scheduleName ?? undefined}>
                       {e.scheduleName ?? '—'}
                     </td>
-                    <td
-                      className="log-surface"
-                      title={e.surface ? capitalize(e.surface) : undefined}
-                    >
-                      {e.surface ? capitalize(e.surface) : '—'}
+                    <td className="log-surface" title={e.surface ? surfaceLabel(e.surface) : undefined}>
+                      {surfaceLabel(e.surface)}
                     </td>
                     <td className="log-strictness">
                       {strictnessLabel(e.strictness)}
                     </td>
                     <td
-                      className={`log-verdict ${
-                        e.verdict === Verdict.Block ? 'log-block' : 'log-allow'
-                      }`}
+                      className={`log-verdict ${e.verdict === Verdict.Block ? 'log-block' : 'log-allow'
+                        }`}
                     >
                       <span className="log-badge">{capitalize(e.verdict)}</span>
                     </td>

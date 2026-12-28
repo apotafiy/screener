@@ -98,6 +98,7 @@ export function LogSection() {
           <table>
             <thead>
               <tr>
+                <th className="log-number">#</th>
                 <th className="log-time">Time</th>
                 <th className="log-title">Title</th>
                 <th className="log-schedule">Schedule</th>
@@ -116,6 +117,7 @@ export function LogSection() {
                 .reverse()
                 .map((e, i) => (
                   <tr key={`${e.timestamp}-${e.scheduleId ?? e.source}-${i}`}>
+                    <td className="log-number">{i + 1}</td>
                     <td
                       className="log-time"
                       title={new Date(e.timestamp).toLocaleString()}

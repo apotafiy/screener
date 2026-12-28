@@ -1263,6 +1263,12 @@ button.primary:disabled {
   border-bottom: none;
 }
 
+#log-table .log-number {
+  width: 4%;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 #log-table .log-time {
   width: 19%;
   font-variant-numeric: tabular-nums;
@@ -1305,7 +1311,7 @@ button.primary:disabled {
 }
 
 #log-table .log-details {
-  width: 22%;
+  width: 18%;
   overflow-wrap: anywhere;
 }
 

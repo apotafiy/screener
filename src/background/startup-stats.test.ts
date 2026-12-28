@@ -85,7 +85,7 @@ describe('buildStartupStats', () => {
       },
       cache: {
         entries: 10,
-        maxEntries: 15000,
+        maxEntries: 100000,
         uniqueCriteria: 2,
         richEntries: 3,
         thinEntries: 7,
@@ -109,8 +109,8 @@ describe('buildStartupStats', () => {
               bytes: 800,
               percent: 8,
               entries: 10,
-              maxEntries: 15000,
-              entriesPercent: 0.07,
+              maxEntries: 100000,
+              entriesPercent: 0.01,
               uniqueCriteria: 2,
               richEntries: 3,
               thinEntries: 7,
@@ -167,7 +167,7 @@ describe('buildStartupStats', () => {
 
     expect(stats.storage.local.categories.verdictCache).toMatchObject({
       entries: 0,
-      maxEntries: 15000,
+      maxEntries: 100000,
       entriesPercent: 0,
       uniqueCriteria: 0,
       richEntries: 0,
@@ -225,7 +225,7 @@ describe('collectStartupStats', () => {
           categories: {
             verdictCache: {
               entries: 2,
-              maxEntries: 15000,
+              maxEntries: 100000,
               uniqueCriteria: 2,
               richEntries: 1,
               thinEntries: 1,

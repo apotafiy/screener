@@ -14,7 +14,7 @@ const CACHE_KEY = 'verdictCache';
 const CACHE_VERSION = 1;
 /** Sentinel for a question that was not asked, since probabilities are 0..1. */
 const NO_PROBABILITY = -1;
-export const MAX_ENTRIES = 15000;
+export const MAX_ENTRIES = 100000;
 
 /** storage.local quota on Chrome 114+, which the manifest requires. */
 const DEFAULT_QUOTA_BYTES = 10 * 1024 * 1024;

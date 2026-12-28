@@ -72,7 +72,7 @@ The popup shows **Videos Blocked Today**. Options shows blocked today, this week
 
 ### Decision cache
 
-Verdicts are cached locally so re-checking a video does not call the model again. The cache holds up to 15,000 recent entries and persists across browser restarts and extension updates. Editing a schedule's criteria or switching providers invalidates the affected entries, and the cache is discarded if its stored format changes. The cache is capped below the browser's local-storage quota; if a write ever exceeds it, the oldest entries are dropped and the write retried.
+Verdicts are cached locally so re-checking a video does not call the model again. The cache holds up to 100,000 recent entries and persists across browser restarts and extension updates. Editing a schedule's criteria or switching providers invalidates the affected entries, and the cache is discarded if its stored format changes. The cache is capped below the browser's local-storage quota; if a write ever exceeds it, the oldest entries are dropped and the write retried.
 
 ### Import / Export
 
@@ -119,7 +119,7 @@ src/
   storage.ts      # chrome.storage wrappers (apiKey kept separate from settings)
   schedule.ts     # Weekly window matching (supports midnight spans)
   matcher.ts      # Keyword list matching (title/channel, channel: prefix)
-  cache.ts        # 15,000-entry persistent decision cache (storage.local, stores nouls)
+  cache.ts        # 100,000-entry persistent decision cache (storage.local, stores nouls)
   stats.ts        # Daily blocked counts + today/week/month/all-time summary
   log.ts          # Decision log (last 1000 schedule decisions)
   youtube.ts      # Video ID parsing, context resolver (Innertube player, watch page JSON)

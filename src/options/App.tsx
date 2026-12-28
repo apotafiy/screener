@@ -43,8 +43,8 @@ export enum SectionId {
 }
 
 const NAV_ITEMS: { id: SectionId; label: string; icon: IconName }[] = [
-  { id: SectionId.Provider, label: 'Provider', icon: IconName.Provider },
   { id: SectionId.Schedules, label: 'Schedules', icon: IconName.Schedules },
+  { id: SectionId.Provider, label: 'Provider', icon: IconName.Provider },
   { id: SectionId.Blocking, label: 'Blocking', icon: IconName.Blocking },
   { id: SectionId.Stats, label: 'Statistics', icon: IconName.Stats },
   { id: SectionId.Preview, label: 'Preview', icon: IconName.Preview },

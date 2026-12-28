@@ -1,7 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import type { LogEntry, NoulDecision, Strictness } from '../../types';
-import { loadLog, clearLog } from '../../log';
-import { Verdict } from '../../types';
+import type { LogSummarySurface } from '../../log';
+import { loadLog, clearLog, summarizeLog } from '../../log';
+import { EvaluationSource, Verdict } from '../../types';
+
+const SURFACE_LABELS: Record<LogSummarySurface, string> = {
+  [EvaluationSource.Watch]: 'Watch',
+  [EvaluationSource.Search]: 'Search',
+  [EvaluationSource.Trending]: 'Trending',
+  [EvaluationSource.Subscriptions]: 'Subscriptions',
+  unknown: 'Unknown',
+};
 
 /** Local time from year to seconds; the tooltip keeps the locale form. */
 function formatTime(ts: number): string {
@@ -55,6 +64,11 @@ function detailsTitle(e: LogEntry): string | undefined {
   return undefined;
 }
 
+function formatRate(part: number, whole: number): string {
+  if (whole === 0) return '—';
+  return `${Math.round((part / whole) * 100)}%`;
+}
+
 export function LogSection() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
 
@@ -84,6 +98,8 @@ export function LogSection() {
     await clearLog();
   };
 
+  const summary = summarizeLog(entries);
+
   return (
     <>
       <div className="section-toolbar">
@@ -91,6 +107,51 @@ export function LogSection() {
           Clear
         </button>
       </div>
+      {entries.length > 0 ? (
+        <div id="log-summary">
+          <div className="log-summary-metrics">
+            <div
+              className="log-summary-metric"
+              title="Cache-sourced rows divided by cache-sourced plus AI-sourced rows"
+            >
+              <span className="log-summary-value">
+                {formatRate(summary.cacheHits, summary.modelDecisions)}
+              </span>
+              <span className="log-summary-label">Cache hit rate</span>
+              <span className="log-summary-detail">
+                {summary.modelDecisions === 0
+                  ? 'No AI decisions'
+                  : `${summary.cacheHits} of ${summary.modelDecisions} AI decisions`}
+              </span>
+            </div>
+            <div
+              className="log-summary-metric"
+              title="Blocked rows divided by all logged decision rows"
+            >
+              <span className="log-summary-value">
+                {formatRate(summary.blocks, summary.total)}
+              </span>
+              <span className="log-summary-label">Block rate</span>
+              <span className="log-summary-detail">
+                {summary.blocks} of {summary.total} decision rows
+              </span>
+            </div>
+          </div>
+          <div className="log-summary-surfaces">
+            <span className="log-summary-heading">Surface mix</span>
+            <div className="log-summary-surface-list">
+              {summary.surfaces.map(({ surface, count }) => (
+                <span key={surface} className="log-summary-surface">
+                  {SURFACE_LABELS[surface]} {formatRate(count, summary.total)} ({count})
+                </span>
+              ))}
+            </div>
+          </div>
+          <p className="log-summary-note">
+            Based on {summary.total} logged {summary.total === 1 ? 'row' : 'rows'}.
+          </p>
+        </div>
+      ) : null}
       <div id="log-table">
         {entries.length === 0 ? (
           <p className="log-empty">No decisions yet.</p>

@@ -1,4 +1,5 @@
 import type { EvaluationSource, Judgement, LogEntry, Strictness } from './types';
+import { Verdict, VerdictSource } from './types';
 import { withLock } from './mutex';
 
 const LOG_KEY = 'decisionLog';
@@ -32,6 +33,59 @@ export function buildLogEntries(batch: LogEntryBatch): LogEntry[] {
     lowConfidence: d.lowConfidence,
     nouls: d.nouls,
   }));
+}
+
+const UNKNOWN_SURFACE = 'unknown' as const;
+const LOG_SURFACE_ORDER = [
+  'watch',
+  'search',
+  'trending',
+  'subscriptions',
+  UNKNOWN_SURFACE,
+] as const;
+
+export type LogSummarySurface = (typeof LOG_SURFACE_ORDER)[number];
+
+export interface LogSummary {
+  total: number;
+  blocks: number;
+  cacheHits: number;
+  /** Rows that could come from the cache: cache hits plus fresh AI decisions. */
+  modelDecisions: number;
+  surfaces: { surface: LogSummarySurface; count: number }[];
+}
+
+/** Summarizes the retained decision rows without touching storage. */
+export function summarizeLog(entries: LogEntry[]): LogSummary {
+  let blocks = 0;
+  let cacheHits = 0;
+  let modelDecisions = 0;
+  const surfaceCounts = new Map<LogSummarySurface, number>();
+
+  for (const entry of entries) {
+    if (entry.verdict === Verdict.Block) blocks++;
+    if (entry.source === VerdictSource.Cache) {
+      cacheHits++;
+      modelDecisions++;
+    } else if (entry.source === VerdictSource.Ai) {
+      modelDecisions++;
+    }
+
+    const surface = LOG_SURFACE_ORDER.includes(entry.surface as LogSummarySurface)
+      ? (entry.surface as LogSummarySurface)
+      : UNKNOWN_SURFACE;
+    surfaceCounts.set(surface, (surfaceCounts.get(surface) ?? 0) + 1);
+  }
+
+  return {
+    total: entries.length,
+    blocks,
+    cacheHits,
+    modelDecisions,
+    surfaces: LOG_SURFACE_ORDER
+      .map((surface) => ({ surface, count: surfaceCounts.get(surface) ?? 0 }))
+      .filter(({ count }) => count > 0),
+  };
 }
 
 export async function loadLog(): Promise<LogEntry[]> {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LogEntry } from './types';
 import { EvaluationSource, Strictness, Verdict, VerdictSource } from './types';
-import { appendLogs, buildLogEntries, clearLog, loadLog } from './log';
+import { appendLogs, buildLogEntries, clearLog, loadLog, summarizeLog } from './log';
 import { stubLocalStorage } from './test-utils';
 
 let storage: ReturnType<typeof stubLocalStorage>;
@@ -95,6 +95,92 @@ describe('buildLogEntries', () => {
       surface: EvaluationSource.Watch,
       decisions: [],
     })).toEqual([]);
+  });
+});
+
+describe('summarizeLog', () => {
+  it('returns empty totals when there are no rows', () => {
+    expect(summarizeLog([])).toEqual({
+      total: 0,
+      blocks: 0,
+      cacheHits: 0,
+      modelDecisions: 0,
+      surfaces: [],
+    });
+  });
+
+  it('counts per-row block rate, cache/AI decisions, and surface shares in order', () => {
+    const entries: LogEntry[] = [
+      { ...entry(1), surface: EvaluationSource.Watch, source: VerdictSource.Cache },
+      {
+        ...entry(2),
+        surface: EvaluationSource.Watch,
+        source: VerdictSource.Ai,
+        verdict: Verdict.Block,
+      },
+      {
+        ...entry(3),
+        surface: EvaluationSource.Search,
+        source: VerdictSource.Cache,
+        verdict: Verdict.Block,
+      },
+      { ...entry(4), surface: EvaluationSource.Watch, source: VerdictSource.Keyword },
+      { ...entry(5), surface: EvaluationSource.Trending, source: VerdictSource.Ai },
+      { ...entry(6), surface: undefined, source: VerdictSource.Bypass },
+      { ...entry(7), surface: EvaluationSource.Subscriptions, source: VerdictSource.Error },
+    ];
+
+    expect(summarizeLog(entries)).toEqual({
+      total: 7,
+      blocks: 2,
+      cacheHits: 2,
+      modelDecisions: 4,
+      surfaces: [
+        { surface: 'watch', count: 3 },
+        { surface: 'search', count: 1 },
+        { surface: 'trending', count: 1 },
+        { surface: 'subscriptions', count: 1 },
+        { surface: 'unknown', count: 1 },
+      ],
+    });
+  });
+
+  it('handles logs with no cacheable decisions', () => {
+    const entries: LogEntry[] = [
+      { ...entry(1), surface: EvaluationSource.Watch, source: VerdictSource.Keyword },
+      { ...entry(2), surface: EvaluationSource.Watch, source: VerdictSource.Bypass },
+      { ...entry(3), surface: undefined, source: VerdictSource.Error },
+    ];
+
+    expect(summarizeLog(entries)).toEqual({
+      total: 3,
+      blocks: 0,
+      cacheHits: 0,
+      modelDecisions: 0,
+      surfaces: [
+        { surface: 'watch', count: 2 },
+        { surface: 'unknown', count: 1 },
+      ],
+    });
+  });
+
+  it('groups unsupported surfaces as unknown and handles a single row', () => {
+    const entries: LogEntry[] = [
+      {
+        ...entry(1),
+        surface: EvaluationSource.Test,
+        source: VerdictSource.Cache,
+        verdict: Verdict.Block,
+      },
+    ];
+
+    expect(summarizeLog(entries)).toEqual({
+      total: 1,
+      blocks: 1,
+      cacheHits: 1,
+      modelDecisions: 1,
+      surfaces: [{ surface: 'unknown', count: 1 }],
+    });
   });
 });
 

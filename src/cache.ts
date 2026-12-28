@@ -307,6 +307,34 @@ async function getEntriesOrNull(): Promise<CacheEntry[] | null> {
   }
 }
 
+export interface CacheStats {
+  entries: number;
+  maxEntries: number;
+  uniqueCriteria: number;
+  richEntries: number;
+  thinEntries: number;
+}
+
+/** Summarizes the loaded cache without another storage read. */
+export async function getCacheStats(): Promise<CacheStats | null> {
+  const entries = await getEntriesOrNull();
+  if (!entries) return null;
+
+  const criteria = new Set<string>();
+  let richEntries = 0;
+  for (const entry of entries) {
+    criteria.add(entry.criteriaHash);
+    if (entry.thinMetadata === false) richEntries++;
+  }
+  return {
+    entries: entries.length,
+    maxEntries: MAX_ENTRIES,
+    uniqueCriteria: criteria.size,
+    richEntries,
+    thinEntries: entries.length - richEntries,
+  };
+}
+
 /** Returns a cached entry and promotes it in memory; null on miss or failure. */
 export async function cacheGet(videoId: string, hash: string): Promise<CacheEntry | null> {
   return withLock(async () => {

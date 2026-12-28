@@ -3,7 +3,7 @@ import { Verdict, VerdictSource } from './types';
 import { withLock } from './mutex';
 
 const LOG_KEY = 'decisionLog';
-const MAX_ENTRIES = 1000;
+export const MAX_LOG_ENTRIES = 1000;
 
 export interface LogEntryBatch {
   timestamp: number;
@@ -104,7 +104,7 @@ export async function appendLogs(entries: LogEntry[]): Promise<void> {
   await withLock(async () => {
     const log = await loadLog();
     log.push(...entries);
-    while (log.length > MAX_ENTRIES) log.shift();
+    while (log.length > MAX_LOG_ENTRIES) log.shift();
     await chrome.storage.local.set({ [LOG_KEY]: log });
   });
 }

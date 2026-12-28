@@ -5,7 +5,7 @@ const TEMP_ALLOWS_KEY = 'tempAllows';
 
 export type TempAllowMap = Record<string, TempAllow[]>;
 
-function isTempAllow(v: unknown): v is TempAllow {
+export function isTempAllow(v: unknown): v is TempAllow {
   if (typeof v !== 'object' || v === null) return false;
   const a = v as Partial<TempAllow>;
   return typeof a.scheduleId === 'string' && typeof a.windowEndTs === 'number';

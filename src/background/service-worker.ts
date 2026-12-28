@@ -44,14 +44,15 @@ import { addTempAllows, loadTempAllows, saveTempAllows, pruneTempAllows } from '
 import { withLock } from '../mutex';
 import { handlePageActionMessage } from './page-actions';
 import { recordScreeningAudit, shouldCountSearchBlock } from './screening-audit';
+import { logStartupStats } from './startup-stats';
 import { parseEvaluationSurface } from '../evaluation-surface';
 
 const FALLBACK_NOTICE_KEY = 'fallbackNotices';
 const BADGE_ALARM = 'badge-tick';
 
 // Warm the persistent verdict cache while the worker handles its first event,
-// so cache hits do not pay for reading and parsing it.
-void preloadCache();
+// so cache hits do not pay for reading and parsing it. Then publish diagnostics.
+void preloadCache().then(logStartupStats);
 
 enum MetadataSource {
   Player = 'player',

@@ -24,7 +24,7 @@ export async function recordScreeningAudit(record: ScreeningAuditRecord): Promis
   await appendLogs(buildLogEntries({
     timestamp: record.now ?? Date.now(),
     videoId: record.videoId,
-    title: record.metadata?.title ?? record.videoId,
+    title: record.metadata?.title ?? '',
     surface: record.surface,
     decisions: record.decisions,
     strictness: record.strictness,

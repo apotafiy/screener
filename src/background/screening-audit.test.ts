@@ -67,6 +67,18 @@ describe('recordScreeningAudit', () => {
     expect(persisted).not.toContain('search_query');
   });
 
+  it('leaves the title blank when metadata is unavailable', async () => {
+    await recordScreeningAudit({
+      videoId: 'v1',
+      surface: EvaluationSource.Watch,
+      final: blockedFinal,
+      decisions: [blockedDecision],
+      metadata: null,
+    });
+
+    expect((await loadLog())[0]?.title).toBe('');
+  });
+
   it('skips dormant search runs', async () => {
     await recordScreeningAudit({
       videoId: 'v1',

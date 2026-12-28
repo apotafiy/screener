@@ -1347,15 +1347,22 @@ button.primary:disabled {
 }
 
 #log-table .log-time {
-  width: 19%;
+  width: 17%;
   font-variant-numeric: tabular-nums;
 }
 
 #log-table .log-title {
-  width: 14%;
+  width: 13%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#log-table .log-id {
+  width: 12%;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 #log-table .log-schedule {
@@ -1366,7 +1373,7 @@ button.primary:disabled {
 }
 
 #log-table .log-surface {
-  width: 9%;
+  width: 8%;
   overflow-wrap: anywhere;
 }
 
@@ -1381,14 +1388,14 @@ button.primary:disabled {
 }
 
 #log-table .log-source {
-  width: 10%;
+  width: 9%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 #log-table .log-details {
-  width: 18%;
+  width: 11%;
   overflow-wrap: anywhere;
 }
 

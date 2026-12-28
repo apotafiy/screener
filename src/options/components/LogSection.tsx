@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import type { LogEntry, NoulDecision, Strictness } from '../../types';
 import type { LogSummarySurface } from '../../log';
 import { loadLog, clearLog, summarizeLog } from '../../log';
-import { EvaluationSource, Verdict } from '../../types';
+import { EvaluationSource, Verdict, VerdictSource } from '../../types';
 
 const SURFACE_LABELS: Record<LogSummarySurface, string> = {
   [EvaluationSource.Watch]: 'Watch',
@@ -46,9 +46,21 @@ function noulExact(n: NoulDecision): string {
   return parts.join(' · ');
 }
 
+function capitalize(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function sourceLabel(source: VerdictSource): string {
+  return source === VerdictSource.Ai ? 'AI' : capitalize(source);
+}
+
 function strictnessLabel(s?: Strictness): string {
-  if (!s) return '—';
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  return s ? capitalize(s) : '—';
+}
+
+function entryTitle(e: LogEntry): string {
+  const title = e.title?.trim() ?? '';
+  return title && title !== e.videoId ? title : 'N/A';
 }
 
 function detailsText(e: LogEntry): string {
@@ -162,6 +174,7 @@ export function LogSection() {
                 <th className="log-number">#</th>
                 <th className="log-time">Time</th>
                 <th className="log-title">Title</th>
+                <th className="log-id">ID</th>
                 <th className="log-schedule">Schedule</th>
                 <th className="log-surface">Surface</th>
                 <th className="log-strictness" title="Strictness level in effect for this check">
@@ -185,14 +198,20 @@ export function LogSection() {
                     >
                       {formatTime(e.timestamp)}
                     </td>
-                    <td className="log-title" title={e.title}>
-                      {e.title.slice(0, 60)}
+                    <td className="log-title" title={entryTitle(e) || undefined}>
+                      {entryTitle(e)}
+                    </td>
+                    <td className="log-id" title={e.videoId}>
+                      {e.videoId}
                     </td>
                     <td className="log-schedule" title={e.scheduleName ?? undefined}>
                       {e.scheduleName ?? '—'}
                     </td>
-                    <td className="log-surface" title={e.surface ?? undefined}>
-                      {e.surface ?? '—'}
+                    <td
+                      className="log-surface"
+                      title={e.surface ? capitalize(e.surface) : undefined}
+                    >
+                      {e.surface ? capitalize(e.surface) : '—'}
                     </td>
                     <td className="log-strictness">
                       {strictnessLabel(e.strictness)}
@@ -202,13 +221,13 @@ export function LogSection() {
                         e.verdict === Verdict.Block ? 'log-block' : 'log-allow'
                       }`}
                     >
-                      <span className="log-badge">{e.verdict}</span>
+                      <span className="log-badge">{capitalize(e.verdict)}</span>
                     </td>
                     <td
                       className="log-source"
-                      title={`${e.source}${e.viaFallback ? ' (backup provider used)' : ''}`}
+                      title={`${sourceLabel(e.source)}${e.viaFallback ? ' (backup provider used)' : ''}`}
                     >
-                      {e.source}
+                      {sourceLabel(e.source)}
                       {e.viaFallback ? '*' : ''}
                     </td>
                     <td

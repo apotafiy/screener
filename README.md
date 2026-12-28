@@ -50,7 +50,7 @@ Add a schedule in the Options page:
 - **Keywords** — automatic case-insensitive substring matching on title and channel; prefix with `channel:` to match channel only; block-list wins over allow-list
 - **Enabled** toggle to activate
 
-Enable the schedule and **Save Schedules**. The toolbar icon shows a red **ON** badge when a schedule is active. While active, every `/watch` page you open (or navigate to via YouTube's in-page links) is paused and evaluated.
+Enable the schedule and **Save Schedules**. The toolbar icon shows a small glowing blue dot in the bottom-right corner when a schedule is active. While active, every `/watch` page you open (or navigate to via YouTube's in-page links) is paused and evaluated.
 
 ### Blocked video flow
 
@@ -80,8 +80,8 @@ Export downloads your settings as JSON (API key excluded by design). Import repl
 
 ## Manual Test Checklist
 
-- [ ] Off-schedule: no badge, videos play unimpeded
-- [ ] Active schedule: red `ON` badge appears
+- [ ] Off-schedule: no active dot, videos play unimpeded
+- [ ] Active schedule: small glowing blue dot appears in the toolbar icon's bottom-right corner
 - [ ] Block path: keyword match blocks video with matched keyword shown
 - [ ] Allow path: keyword match allows video, overlay dismissed
 - [ ] AI block path (requires real API key): criteria-based block

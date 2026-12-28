@@ -522,16 +522,24 @@ async function recordBlockedDecision(final: FinalJudgement): Promise<void> {
 // badge
 // ---------------------------------------------------------------------------
 
-/** Updates the toolbar badge from the active schedules. */
+const ICON_PATHS = {
+  16: 'icons/icon16.png',
+  32: 'icons/icon32.png',
+  48: 'icons/icon48.png',
+  128: 'icons/icon128.png',
+};
+const ACTIVE_ICON_PATHS = {
+  16: 'icons/icon-active16.png',
+  32: 'icons/icon-active32.png',
+  48: 'icons/icon-active48.png',
+  128: 'icons/icon-active128.png',
+};
+
+/** Swaps the toolbar icon to show whether any schedule is active. */
 async function updateBadge(): Promise<void> {
   const settings = await loadSettings();
   const active = findActiveSchedules(settings.schedules, Date.now());
-  if (active.length > 0) {
-    await chrome.action.setBadgeText({ text: 'ON' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#ff0000' });
-  } else {
-    await chrome.action.setBadgeText({ text: '' });
-  }
+  await chrome.action.setIcon({ path: active.length > 0 ? ACTIVE_ICON_PATHS : ICON_PATHS });
 }
 
 // ---------------------------------------------------------------------------
@@ -842,7 +850,14 @@ async function handleTempBypass(videoId: string, closeCall: boolean): Promise<vo
 // alarms + lifecycle
 // ---------------------------------------------------------------------------
 
-chrome.alarms.create(BADGE_ALARM, { periodInMinutes: 1 });
+const BADGE_REFRESH_MS = 5_000;
+
+// Alarms are capped at 30 seconds, so keep a short timer for 5-second updates
+// while the worker is awake and let the alarm wake it back up if suspended.
+chrome.alarms.create(BADGE_ALARM, { periodInMinutes: 0.5 });
+setInterval(() => {
+  void updateBadge();
+}, BADGE_REFRESH_MS);
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === BADGE_ALARM) {
